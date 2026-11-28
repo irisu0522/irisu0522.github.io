@@ -1,5 +1,5 @@
 // ==========================================
-// map.js : Leaflet地図の制御・描画を専門に扱うファイル（完全版）
+// map.js : Leaflet地図の制御・描画を専門に扱うファイル（マイログ対応・完全版）
 // ==========================================
 
 // --- 地図タイルの設定 ---
@@ -20,9 +20,14 @@ map.createPane('accessPane');
 map.getPane('accessPane').style.zIndex = 350;
 let accessAreasGroup = L.featureGroup().addTo(map);
 
+// --- ★追加：マイログ用レイヤー（初期OFF・マイログモード時に自動ON） ---
+map.createPane('myLogPane');
+map.getPane('myLogPane').style.zIndex = 360;
+let myLogsGroup = L.featureGroup();
+
 // --- レイヤーコントロールの追加 ---
 const baseMaps = { "Google マップ": googleRoad, "Google 航空写真": googleSatellite, "地理院地図 (標準)": gsiStd, "地理院地図 (淡色：見易い)": gsiPale };
-const overlays = { "🚰 水利ピン": markersGroup, "📍 目標物ラベル": targetMarkersGroup, "🚒 進入可否": accessAreasGroup };
+const overlays = { "🚰 水利ピン": markersGroup, "📍 目標物ラベル": targetMarkersGroup, "🚒 進入可否": accessAreasGroup, "🏃 マイログ": myLogsGroup };
 L.control.layers(baseMaps, overlays, { position: 'topright' }).addTo(map);
 
 // --- 凡例（Legend）とテストモード起動の隠しコマンド ---
@@ -300,7 +305,6 @@ const ACCESS_CATEGORIES = {
 const ACCESS_FILTER_STORAGE_KEY = 'suiri_access_author_filter_v2';
 let accessFilterInitialized = false;
 
-// ★修正：State読み込み後に安全に前回フィルタを復元する関数
 function ensureAccessFilterLoaded() {
     if (accessFilterInitialized || typeof State === 'undefined') return;
     accessFilterInitialized = true;
@@ -376,7 +380,7 @@ window.openAccessAuthorModal = function(targetMode) {
     if (!modal) {
         modal = document.createElement('div');
         modal.id = 'access-author-modal';
-        modal.style.cssText = 'display:none; position:fixed; z-index:10001; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.7); align-items:center; justify-content:center;';
+        modal.style.cssText = 'display:none; position:fixed; z-index:99999; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.7); align-items:center; justify-content:center;';
         modal.innerHTML = `
             <div style="background:#fff; width:92%; max-width:340px; border-radius:12px; padding:18px; box-shadow:0 4px 20px rgba(0,0,0,0.35); box-sizing:border-box;">
                 <h3 style="margin:0 0 6px; font-size:16px; color:#1e293b; text-align:center;">🚒 表示する作図の登録者</h3>
@@ -477,7 +481,7 @@ window.renderAccessAreas = function() {
 
         let layer = null;
         if (shape === 'line' && Array.isArray(coords) && coords.length >= 2) {
-            // ★変更1：見た目用の細い線（タップ判定はOFFにして透明太線に任せる）
+            // 見た目用の細い線（タップ判定はOFFにして透明太線に任せる）
             L.polyline(coords, {
                 pane: 'accessPane',
                 color: cat.color,
@@ -486,7 +490,7 @@ window.renderAccessAreas = function() {
                 interactive: false
             }).addTo(accessAreasGroup);
 
-            // ★変更2：スマホ用タップ判定の透明な太線（iOS対策でopacityは0.001に設定）
+            // スマホ用タップ判定の透明な太線（iOS対策でopacityは0.001）
             layer = L.polyline(coords, {
                 pane: 'accessPane',
                 color: cat.color,
@@ -829,6 +833,581 @@ window.confirmDeleteAccessArea = async function(id) {
         const res = await deleteAccessAreaFromGAS(id);
         if (res.success) {
             showMessage('🗑️ 図形を削除しました。');
+            if (typeof refreshMapData === 'function') refreshMapData();
+        } else {
+            showMessage('❌ 削除エラー: ' + (res.error || res.message || '不明なエラー'));
+        }
+    } catch (err) {
+        console.error(err);
+        showMessage('❌ 通信エラーが発生しました。');
+    }
+};
+
+// ==========================================
+// 🏃 マイログ（走破ルート＆3段階習熟度記録）機能
+// ==========================================
+
+const MYLOG_LEVELS = {
+    red:    { label: '🔴 1回回ったけど全然覚えられていない', short: '🔴 未定着', color: '#ef4444', weight: 3.5, order: 1 },
+    purple: { label: '🟣 うろ覚え多い',                       short: '🟣 うろ覚え', color: '#9333ea', weight: 4.0, order: 2 },
+    blue:   { label: '🔵 覚えた！！',                         short: '🔵 覚えた', color: '#2563eb', weight: 5.0, order: 3 }
+};
+
+const MYLOG_FILTER_STORAGE_KEY = 'suiri_mylog_author_filter_v1';
+let myLogFilterInitialized = false;
+
+function ensureMyLogFilterLoaded() {
+    if (myLogFilterInitialized || typeof State === 'undefined') return;
+    myLogFilterInitialized = true;
+    try {
+        const raw = localStorage.getItem(MYLOG_FILTER_STORAGE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed === 'ALL' || Array.isArray(parsed)) {
+                State.myLogAuthorFilter = parsed;
+                return;
+            }
+        }
+    } catch (e) {}
+    State.myLogAuthorFilter = 'ALL';
+}
+
+// 進入可否コントロールの表示切替（マイログモード時は隠す）
+window.toggleAccessControls = function(showFilter, showDraw) {
+    const filterBtn = document.getElementById('access-author-filter-btn');
+    const drawBtn = document.getElementById('access-draw-start-btn');
+    if (filterBtn) filterBtn.style.display = showFilter ? 'block' : 'none';
+    if (drawBtn) drawBtn.style.display = showDraw ? 'block' : 'none';
+};
+
+// --- マイログ用 右上コントロール（ニックネーム選択＆ルート記録ボタン） ---
+const myLogControl = L.control({ position: 'topright' });
+myLogControl.onAdd = function() {
+    const div = L.DomUtil.create('div', 'mylog-map-controls');
+    div.id = 'mylog-map-controls';
+    div.style.cssText = 'display:none; flex-direction:column; gap:6px; align-items:flex-end; margin-top:6px;';
+    div.innerHTML = `
+        <button id="mylog-author-filter-btn" onclick="openMyLogAuthorModal(null)"
+            style="background:#fff; color:#1e293b; border:2px solid #fdba74; border-radius:6px; padding:7px 10px; font-size:12px; font-weight:bold; box-shadow:0 2px 6px rgba(0,0,0,0.2); cursor:pointer;">
+            🏃 マイログ: 全員
+        </button>
+        <button id="mylog-draw-start-btn" onclick="startMyLogDrawing()"
+            style="background:#f97316; color:#fff; border:2px solid #fff; border-radius:8px; padding:9px 13px; font-size:13px; font-weight:bold; box-shadow:0 3px 8px rgba(0,0,0,0.3); cursor:pointer;">
+            ✏️ ルートを記録
+        </button>
+    `;
+    L.DomEvent.disableClickPropagation(div);
+    return div;
+};
+myLogControl.addTo(map);
+
+// --- マイログ達成感サマリーバー（累計距離＋色別フィルタ） ---
+function ensureMyLogSummaryBar() {
+    let bar = document.getElementById('mylog-summary-bar');
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'mylog-summary-bar';
+        bar.style.cssText = 'display:none; position:fixed; bottom:12px; left:50%; transform:translateX(-50%); background:rgba(15,23,42,0.92); color:#fff; padding:8px 12px; border-radius:12px; z-index:1001; box-shadow:0 4px 12px rgba(0,0,0,0.35); font-size:11px; max-width:94%; box-sizing:border-box; text-align:center;';
+        document.body.appendChild(bar);
+    }
+    return bar;
+}
+
+window.toggleMyLogControls = function(show) {
+    const ctrl = document.getElementById('mylog-map-controls');
+    if (ctrl) ctrl.style.display = show ? 'flex' : 'none';
+    const bar = ensureMyLogSummaryBar();
+    bar.style.display = show ? 'block' : 'none';
+};
+
+window.setMyLogLevelFilter = function(levelKey) {
+    State.myLogLevelFilter = (State.myLogLevelFilter === levelKey) ? 'ALL' : levelKey;
+    renderMyLogs();
+};
+
+function formatKm(meters) {
+    return (meters >= 1000) ? `${(meters / 1000).toFixed(2)}km` : `${Math.round(meters)}m`;
+}
+
+// --- 右上ボタンのラベル更新 ---
+window.updateMyLogAuthorFilter = function() {
+    ensureMyLogFilterLoaded();
+    const btn = document.getElementById('mylog-author-filter-btn');
+    if (!btn || typeof State === 'undefined') return;
+    const filter = State.myLogAuthorFilter;
+    if (filter === 'ALL') {
+        btn.innerText = '🏃 マイログ: 全員';
+    } else if (Array.isArray(filter)) {
+        if (filter.length === 0) btn.innerText = '🏃 マイログ: 非表示';
+        else if (filter.length === 1) btn.innerText = `🏃 ${filter[0]}`;
+        else btn.innerText = `🏃 マイログ: ${filter.length}名`;
+    }
+};
+
+// --- マイログ用 ニックネーム複数選択モーダル ---
+let pendingMyLogModalMode = null;
+
+window.openMyLogAuthorModal = function(targetMode) {
+    ensureMyLogFilterLoaded();
+    pendingMyLogModalMode = targetMode || null;
+
+    let modal = document.getElementById('mylog-author-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'mylog-author-modal';
+        modal.style.cssText = 'display:none; position:fixed; z-index:99999; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.7); align-items:center; justify-content:center;';
+        modal.innerHTML = `
+            <div style="background:#fff; width:92%; max-width:340px; border-radius:12px; padding:18px; box-shadow:0 4px 20px rgba(0,0,0,0.35); box-sizing:border-box;">
+                <h3 style="margin:0 0 6px; font-size:16px; color:#1e293b; text-align:center;">🏃 表示するマイログの登録者</h3>
+                <p style="margin:0 0 12px; font-size:12px; color:#64748b; text-align:center;">見たい人のニックネームを選んでください（複数選択可）</p>
+                <div style="display:flex; gap:8px; margin-bottom:10px;">
+                    <button type="button" onclick="toggleAllMyLogAuthors(true)" style="flex:1; padding:8px; background:#fff7ed; color:#c2410c; border:1px solid #fed7aa; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">✅ 全員選択</button>
+                    <button type="button" onclick="toggleAllMyLogAuthors(false)" style="flex:1; padding:8px; background:#f8fafc; color:#475569; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">⬜ すべて解除</button>
+                </div>
+                <div id="mylog-author-checkbox-list" style="max-height:42vh; overflow-y:auto; border:1px solid #e2e8f0; border-radius:8px; padding:8px; margin-bottom:14px; background:#f8fafc;"></div>
+                <div style="display:flex; gap:8px;">
+                    <button type="button" onclick="document.getElementById('mylog-author-modal').style.display='none'" style="flex:1; padding:11px; background:#e2e8f0; color:#475569; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">キャンセル</button>
+                    <button type="button" id="mylog-author-confirm-btn" onclick="applyMyLogAuthorSelection()" style="flex:1.6; padding:11px; background:#f97316; color:#fff; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">決定</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+    }
+
+    const savedMe = localStorage.getItem('suiri_access_author') || '';
+    let authors = [...new Set((State.myLogsData || []).map(r => String(r["登録者"] || "匿名").trim()).filter(Boolean))].sort();
+    if (savedMe && authors.includes(savedMe)) {
+        authors = [savedMe, ...authors.filter(a => a !== savedMe)];
+    }
+
+    const listEl = document.getElementById('mylog-author-checkbox-list');
+    const currentFilter = State.myLogAuthorFilter;
+
+    if (authors.length === 0) {
+        listEl.innerHTML = '<div style="text-align:center; color:#64748b; font-size:12px; padding:16px 4px;">まだマイログの記録がありません。<br>そのままマップを開いて最初のルートを記録しましょう！</div>';
+    } else {
+        listEl.innerHTML = authors.map(author => {
+            const isChecked = (currentFilter === 'ALL') || (Array.isArray(currentFilter) && currentFilter.includes(author));
+            const meTag = (savedMe && author === savedMe) ? ' <span style="font-size:10px; background:#ffedd5; color:#c2410c; padding:2px 5px; border-radius:4px; margin-left:4px;">自分</span>' : '';
+            return `
+                <label style="display:flex; align-items:center; gap:10px; padding:9px 8px; border-bottom:1px solid #e2e8f0; font-size:14px; color:#1e293b; cursor:pointer; background:#fff; border-radius:4px; margin-bottom:4px;">
+                    <input type="checkbox" class="mylog-author-cb" value="${escapeHtml(author)}" ${isChecked ? 'checked' : ''} style="width:18px; height:18px; accent-color:#f97316;">
+                    <span>👤 ${escapeHtml(author)}${meTag}</span>
+                </label>
+            `;
+        }).join('');
+    }
+
+    const confirmBtn = document.getElementById('mylog-author-confirm-btn');
+    confirmBtn.innerText = pendingMyLogModalMode ? '🗺️ マップを開く' : '✅ 表示を更新';
+    modal.style.display = 'flex';
+};
+
+window.toggleAllMyLogAuthors = function(checked) {
+    document.querySelectorAll('.mylog-author-cb').forEach(cb => { cb.checked = checked; });
+};
+
+window.applyMyLogAuthorSelection = function() {
+    const allCbs = Array.from(document.querySelectorAll('.mylog-author-cb'));
+    if (allCbs.length === 0) {
+        State.myLogAuthorFilter = 'ALL';
+    } else {
+        const checkedVals = allCbs.filter(cb => cb.checked).map(cb => cb.value);
+        State.myLogAuthorFilter = (checkedVals.length === allCbs.length) ? 'ALL' : checkedVals;
+    }
+
+    try {
+        localStorage.setItem(MYLOG_FILTER_STORAGE_KEY, JSON.stringify(State.myLogAuthorFilter));
+    } catch (e) {}
+
+    document.getElementById('mylog-author-modal').style.display = 'none';
+    updateMyLogAuthorFilter();
+
+    if (pendingMyLogModalMode) {
+        const nextMode = pendingMyLogModalMode;
+        pendingMyLogModalMode = null;
+        enterApp(nextMode, true);
+    } else {
+        renderMyLogs();
+    }
+};
+
+// --- マイログの地図描画（赤→紫→青の自動重ね塗り＆総距離集計） ---
+window.renderMyLogs = function() {
+    ensureMyLogFilterLoaded();
+    myLogsGroup.clearLayers();
+    if (typeof State === 'undefined' || State.appMode === 'test') return;
+
+    const list = State.myLogsData || [];
+    const authorFilter = State.myLogAuthorFilter;
+    const levelFilter = State.myLogLevelFilter || 'ALL';
+
+    let totalMeters = 0;
+    let distByLevel = { red: 0, purple: 0, blue: 0 };
+
+    const authorFiltered = list.filter(row => {
+        if (Array.isArray(authorFilter) && authorFilter.length === 0) return false;
+        const author = String(row["登録者"] || "匿名").trim();
+        if (authorFilter !== 'ALL') {
+            if (!Array.isArray(authorFilter) || !authorFilter.includes(author)) return false;
+        }
+        return true;
+    });
+
+    // 重ね塗り順（赤:1 → 紫:2 → 青:3、同色なら古い→新しい順）に並べ替え
+    const sorted = [...authorFiltered].sort((a, b) => {
+        const ordA = (MYLOG_LEVELS[a["レベル"]] || MYLOG_LEVELS.red).order;
+        const ordB = (MYLOG_LEVELS[b["レベル"]] || MYLOG_LEVELS.red).order;
+        if (ordA !== ordB) return ordA - ordB;
+        return String(a["更新日"] || "").localeCompare(String(b["更新日"] || ""));
+    });
+
+    sorted.forEach(row => {
+        const levelKey = MYLOG_LEVELS[row["レベル"]] ? row["レベル"] : 'red';
+        const lv = MYLOG_LEVELS[levelKey];
+        const dist = Number(row["距離"]) || 0;
+        const count = Number(row["回数"]) || 1;
+
+        totalMeters += dist;
+        distByLevel[levelKey] += dist;
+
+        if (levelFilter !== 'ALL' && levelFilter !== levelKey) return;
+
+        let coords;
+        try { coords = (typeof row["座標"] === 'string') ? JSON.parse(row["座標"]) : row["座標"]; } catch (e) { return; }
+        if (!Array.isArray(coords) || coords.length < 2) return;
+
+        // 見た目用の線
+        L.polyline(coords, {
+            pane: 'myLogPane',
+            color: lv.color,
+            weight: lv.weight,
+            opacity: 0.9,
+            interactive: false
+        }).addTo(myLogsGroup);
+
+        // スマホ用タップ判定の透明な太線
+        const hitLayer = L.polyline(coords, {
+            pane: 'myLogPane',
+            color: lv.color,
+            weight: 24,
+            opacity: 0.001
+        });
+
+        const author = String(row["登録者"] || "匿名").trim();
+        const memoHtml = row["メモ"] ? escapeHtml(row["メモ"]).replace(/\n/g, '<br>') : '（メモなし）';
+        const actionBtnsHtml = (State.appMode === 'my_log')
+            ? `<div style="display:flex; gap:6px; margin-top:10px;">
+                   <button onclick="openMyLogEditModal('${escapeHtml(row["ID"])}')" style="flex:1.2; padding:8px; background:#f97316; color:#fff; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">✏️ 色・メモ編集</button>
+                   <button onclick="confirmDeleteMyLog('${escapeHtml(row["ID"])}')" style="flex:0.7; padding:8px; background:#ef4444; color:#fff; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">🗑️ 削除</button>
+               </div>`
+            : '';
+
+        const popupHtml = `
+            <div style="min-width:200px; font-size:13px;">
+                <div style="font-weight:bold; font-size:13px; color:${lv.color}; border-bottom:2px solid ${lv.color}; padding-bottom:4px; margin-bottom:6px;">
+                    ${lv.label}
+                </div>
+                <div style="margin-bottom:6px; color:#1e293b; line-height:1.4;">${memoHtml}</div>
+                <div style="font-size:11px; color:#64748b; line-height:1.6;">
+                    📏 距離: <b>${formatKm(dist)}</b> ／ 🔁 回数: <b>${count}回</b><br>
+                    👤 登録者: ${escapeHtml(author)}<br>
+                    📅 更新日: ${escapeHtml(row["更新日"] || "-")}
+                </div>
+                ${actionBtnsHtml}
+            </div>
+        `;
+        hitLayer.bindPopup(popupHtml).addTo(myLogsGroup);
+    });
+
+    // サマリーバーの更新（各色タップで絞り込み可能）
+    const bar = ensureMyLogSummaryBar();
+    const badgeStyle = (key) => {
+        const active = (levelFilter === key);
+        return `display:inline-block; padding:2px 6px; border-radius:10px; cursor:pointer; margin:0 2px; border:1px solid ${active ? '#fff' : 'transparent'}; background:${active ? 'rgba(255,255,255,0.22)' : 'transparent'};`;
+    };
+    bar.innerHTML = `
+        <div style="font-weight:bold; font-size:12px; margin-bottom:3px;">
+            🏃 累計走破: <span style="color:#fdba74; font-size:14px;">${formatKm(totalMeters)}</span>
+            <span style="font-size:10px; color:#94a3b8; font-weight:normal;">(${authorFiltered.length}ルート)</span>
+        </div>
+        <div>
+            <span onclick="setMyLogLevelFilter('blue')" style="${badgeStyle('blue')}">🔵 ${formatKm(distByLevel.blue)}</span>
+            <span onclick="setMyLogLevelFilter('purple')" style="${badgeStyle('purple')}">🟣 ${formatKm(distByLevel.purple)}</span>
+            <span onclick="setMyLogLevelFilter('red')" style="${badgeStyle('red')}">🔴 ${formatKm(distByLevel.red)}</span>
+        </div>
+    `;
+};
+
+// --- マイログ作図ステート（線のみ ＋ 現在地を打つボタン） ---
+const MyLogDraw = {
+    active: false,
+    points: [],
+    tempGroup: L.featureGroup().addTo(map),
+    selectedLevel: 'red',
+    editingId: null
+};
+
+window.startMyLogDrawing = function() {
+    MyLogDraw.active = true;
+    MyLogDraw.points = [];
+    MyLogDraw.tempGroup.clearLayers();
+
+    const sumBar = document.getElementById('mylog-summary-bar');
+    if (sumBar) sumBar.style.display = 'none';
+
+    let bar = document.getElementById('mylog-draw-bar');
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'mylog-draw-bar';
+        bar.style.cssText = 'display:none; position:fixed; bottom:15px; left:50%; transform:translateX(-50%); width:94%; max-width:420px; background:rgba(15,23,42,0.95); color:#fff; border-radius:12px; padding:12px; z-index:9998; box-shadow:0 4px 16px rgba(0,0,0,0.4); box-sizing:border-box;';
+        document.body.appendChild(bar);
+    }
+
+    bar.innerHTML = `
+        <div style="font-size:12px; color:#fed7aa; margin-bottom:6px; text-align:center;">
+            道路に沿って地図をタップ（または現在地ボタンで追加）<br>
+            <span id="mylog-draw-dist" style="font-weight:bold; color:#fff;">現在の距離: 0m</span>
+        </div>
+        <div style="display:flex; gap:6px; margin-bottom:6px;">
+            <button onclick="addCurrentPosToMyLog()" style="flex:1.4; padding:10px; background:#0284c7; color:#fff; border:none; border-radius:6px; font-weight:bold; font-size:12px; cursor:pointer;">📍 現在地を打つ</button>
+            <button onclick="undoMyLogPoint()" style="flex:1; padding:10px; background:#475569; color:#fff; border:none; border-radius:6px; font-weight:bold; font-size:12px; cursor:pointer;">↩ 1つ戻る</button>
+        </div>
+        <div style="display:flex; gap:8px;">
+            <button onclick="cancelMyLogDrawing()" style="flex:1; padding:10px; background:#64748b; color:#fff; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">✖ 中止</button>
+            <button onclick="finishMyLogDrawing()" style="flex:1.4; padding:10px; background:#f97316; color:#fff; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">✅ 記録を確定</button>
+        </div>
+    `;
+    bar.style.display = 'block';
+};
+
+// 地図タップでマイログの点を追加
+map.on('click', function(e) {
+    if (!MyLogDraw.active) return;
+    const pt = [Number(e.latlng.lat.toFixed(6)), Number(e.latlng.lng.toFixed(6))];
+    MyLogDraw.points.push(pt);
+    redrawTempMyLog();
+});
+
+// 📍現在地を点に追加
+window.addCurrentPosToMyLog = function() {
+    if (!navigator.geolocation) {
+        return showMessage("この端末では位置情報が利用できません。");
+    }
+    navigator.geolocation.getCurrentPosition(
+        function(pos) {
+            const pt = [Number(pos.coords.latitude.toFixed(6)), Number(pos.coords.longitude.toFixed(6))];
+            MyLogDraw.points.push(pt);
+            map.panTo(pt);
+            redrawTempMyLog();
+        },
+        function() {
+            showMessage("現在地を取得できませんでした。位置情報の許可設定を確認してください。");
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+    );
+};
+
+window.undoMyLogPoint = function() {
+    if (MyLogDraw.points.length > 0) {
+        MyLogDraw.points.pop();
+        redrawTempMyLog();
+    }
+};
+
+function calcMyLogMeters(points) {
+    let total = 0;
+    for (let i = 1; i < points.length; i++) {
+        total += map.distance(points[i - 1], points[i]);
+    }
+    return Math.round(total);
+}
+
+function redrawTempMyLog() {
+    MyLogDraw.tempGroup.clearLayers();
+    MyLogDraw.points.forEach(pt => {
+        L.circleMarker(pt, { radius: 5, color: '#fff', weight: 2, fillColor: '#f97316', fillOpacity: 1 }).addTo(MyLogDraw.tempGroup);
+    });
+    if (MyLogDraw.points.length >= 2) {
+        L.polyline(MyLogDraw.points, { color: '#f97316', weight: 4, dashArray: '6,6' }).addTo(MyLogDraw.tempGroup);
+    }
+    const distEl = document.getElementById('mylog-draw-dist');
+    if (distEl) distEl.innerText = `現在の距離: ${formatKm(calcMyLogMeters(MyLogDraw.points))}`;
+}
+
+window.cancelMyLogDrawing = function() {
+    MyLogDraw.active = false;
+    MyLogDraw.points = [];
+    MyLogDraw.tempGroup.clearLayers();
+    const bar = document.getElementById('mylog-draw-bar');
+    if (bar) bar.style.display = 'none';
+    if (State.appMode === 'my_log') {
+        const sumBar = document.getElementById('mylog-summary-bar');
+        if (sumBar) sumBar.style.display = 'block';
+    }
+};
+
+window.finishMyLogDrawing = function() {
+    if (MyLogDraw.points.length < 2) {
+        return showMessage("ルートを記録するには2点以上タップ（または現在地追加）してください。");
+    }
+    openMyLogSaveModal(null);
+};
+
+window.openMyLogEditModal = function(id) {
+    const target = (State.myLogsData || []).find(r => String(r["ID"]).trim() === String(id).trim());
+    if (!target) return showMessage("対象のマイログが見つかりません。");
+    map.closePopup();
+    openMyLogSaveModal(target);
+};
+
+function openMyLogSaveModal(editData = null) {
+    MyLogDraw.editingId = editData ? String(editData["ID"]).trim() : null;
+
+    let modal = document.getElementById('mylog-save-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'mylog-save-modal';
+        modal.style.cssText = 'display:none; position:fixed; z-index:10000; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.7); align-items:center; justify-content:center;';
+        modal.innerHTML = `
+            <div style="background:#fff; width:92%; max-width:360px; border-radius:12px; padding:18px; box-shadow:0 4px 20px rgba(0,0,0,0.35); max-height:90vh; overflow-y:auto; box-sizing:border-box;">
+                <h3 id="mylog-save-title" style="margin:0 0 12px; font-size:16px; color:#1e293b; text-align:center;">🏃 マイログの記録</h3>
+                <div style="font-size:12px; font-weight:bold; color:#475569; margin-bottom:6px;">習熟度を選択：</div>
+                <div id="mylog-level-buttons" style="display:flex; flex-direction:column; gap:6px; margin-bottom:10px;"></div>
+                <div id="mylog-count-wrap" style="display:none; margin-bottom:10px; background:#fff7ed; border:1px solid #fed7aa; padding:8px; border-radius:6px;">
+                    <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:bold; color:#9a3412; cursor:pointer;">
+                        <input type="checkbox" id="mylog-inc-count" checked style="width:16px; height:16px;"> 🔁 今回もう一度回った（走破回数を＋1）
+                    </label>
+                </div>
+                <div style="margin-bottom:10px;">
+                    <label style="display:block; font-size:12px; font-weight:bold; color:#475569; margin-bottom:4px;">メモ（任意）：</label>
+                    <textarea id="mylog-memo-input" rows="2" placeholder="例：〇〇交差点の奥が迷いやすい・次回再確認" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;"></textarea>
+                </div>
+                <div style="margin-bottom:14px;">
+                    <label style="display:block; font-size:12px; font-weight:bold; color:#475569; margin-bottom:4px;">登録者（ニックネーム・任意）：</label>
+                    <input type="text" id="mylog-author-input" placeholder="未入力なら「匿名」（次回から自動入力）" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                </div>
+                <div style="display:flex; gap:8px;">
+                    <button onclick="document.getElementById('mylog-save-modal').style.display='none'" style="flex:1; padding:11px; background:#e2e8f0; color:#475569; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">戻る</button>
+                    <button id="mylog-save-submit-btn" onclick="submitMyLog()" style="flex:1.5; padding:11px; background:#f97316; color:#fff; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">記録を保存</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+    }
+
+    const lvBox = document.getElementById('mylog-level-buttons');
+    lvBox.innerHTML = '';
+    ['red', 'purple', 'blue'].forEach(key => {
+        const lv = MYLOG_LEVELS[key];
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.level = key;
+        btn.innerText = lv.label;
+        btn.style.cssText = `padding:10px; border-radius:6px; font-weight:bold; font-size:12px; cursor:pointer; text-align:left; border:2px solid ${lv.color}; background:#fff; color:#1e293b;`;
+        btn.onclick = () => selectMyLogLevel(key);
+        lvBox.appendChild(btn);
+    });
+
+    const titleEl = document.getElementById('mylog-save-title');
+    const submitBtn = document.getElementById('mylog-save-submit-btn');
+    const countWrap = document.getElementById('mylog-count-wrap');
+
+    if (editData) {
+        titleEl.innerText = '✏️ マイログの編集・復習記録';
+        submitBtn.innerText = '変更を保存';
+        countWrap.style.display = 'block';
+        document.getElementById('mylog-inc-count').checked = true;
+        document.getElementById('mylog-memo-input').value = editData["メモ"] || '';
+        document.getElementById('mylog-author-input').value = editData["登録者"] || '';
+        selectMyLogLevel(MYLOG_LEVELS[editData["レベル"]] ? editData["レベル"] : 'red');
+    } else {
+        const distMeters = calcMyLogMeters(MyLogDraw.points);
+        titleEl.innerText = `🏃 マイログの記録（${formatKm(distMeters)}）`;
+        submitBtn.innerText = '記録を保存';
+        countWrap.style.display = 'none';
+        document.getElementById('mylog-memo-input').value = '';
+        document.getElementById('mylog-author-input').value = localStorage.getItem('suiri_access_author') || '';
+        selectMyLogLevel('red');
+    }
+
+    modal.style.display = 'flex';
+}
+
+function selectMyLogLevel(key) {
+    MyLogDraw.selectedLevel = key;
+    document.querySelectorAll('#mylog-level-buttons button').forEach(btn => {
+        const isSelected = (btn.dataset.level === key);
+        const lv = MYLOG_LEVELS[btn.dataset.level];
+        btn.style.background = isSelected ? lv.color : '#fff';
+        btn.style.color = isSelected ? '#fff' : '#1e293b';
+    });
+}
+
+window.submitMyLog = async function() {
+    const btn = document.getElementById('mylog-save-submit-btn');
+    const memo = document.getElementById('mylog-memo-input').value.trim();
+    const author = document.getElementById('mylog-author-input').value.trim();
+    const isEdit = Boolean(MyLogDraw.editingId);
+
+    if (!isEdit && author) localStorage.setItem('suiri_access_author', author);
+
+    btn.disabled = true;
+    btn.innerText = isEdit ? '更新中...' : '保存中...';
+
+    try {
+        let res;
+        if (isEdit) {
+            const payload = {
+                action: 'update_my_log',
+                id: MyLogDraw.editingId,
+                level: MyLogDraw.selectedLevel,
+                memo: memo,
+                author: author || '匿名',
+                incrementCount: document.getElementById('mylog-inc-count').checked
+            };
+            res = await updateMyLogInGAS(payload);
+        } else {
+            const payload = {
+                action: 'save_my_log',
+                level: MyLogDraw.selectedLevel,
+                coords: MyLogDraw.points,
+                distance: calcMyLogMeters(MyLogDraw.points),
+                memo: memo,
+                author: author || '匿名'
+            };
+            res = await saveMyLogToGAS(payload);
+        }
+
+        if (res.success) {
+            document.getElementById('mylog-save-modal').style.display = 'none';
+            if (isEdit) {
+                MyLogDraw.editingId = null;
+                showMessage('✅ マイログを更新しました！');
+            } else {
+                cancelMyLogDrawing();
+                showMessage('✅ ルートをマイログに保存しました！');
+            }
+            if (typeof refreshMapData === 'function') refreshMapData();
+        } else {
+            showMessage('❌ 保存エラー: ' + (res.error || res.message || '不明なエラー'));
+        }
+    } catch (err) {
+        console.error(err);
+        showMessage('❌ 通信エラーが発生しました。電波状態を確認してください。');
+    } finally {
+        btn.disabled = false;
+        btn.innerText = isEdit ? '変更を保存' : '記録を保存';
+    }
+};
+
+window.confirmDeleteMyLog = async function(id) {
+    if (!window.confirm('このマイログを削除しますか？')) return;
+    map.closePopup();
+    try {
+        const res = await deleteMyLogFromGAS(id);
+        if (res.success) {
+            showMessage('🗑️ マイログを削除しました。');
             if (typeof refreshMapData === 'function') refreshMapData();
         } else {
             showMessage('❌ 削除エラー: ' + (res.error || res.message || '不明なエラー'));
