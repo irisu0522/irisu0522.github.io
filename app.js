@@ -18,7 +18,8 @@ function parseLocalDate(dateStr) {
 // 🌟 全体の状態管理
 const State = {
     allData: [], currentFilteredData: [], targetsData: [], currentTargetFilteredData: [],
-    accessAreasData: [], accessAuthorFilter: 'ALL', // ★追加
+    accessAreasData: [], accessAuthorFilter: 'ALL',
+    myLogsData: [], myLogAuthorFilter: 'ALL', myLogLevelFilter: 'ALL', // ★追加
     areaMapping: {}, appMode: 'view', searchTab: 'water', isTracking: false,
     currentLocationMarker: null, pendingMode: null
 };
@@ -36,13 +37,16 @@ window.promptPasscode = function(mode) {
 };
 window.closePinModal = function() { document.getElementById('pin-modal').style.display = 'none'; };
 window.checkPin = function() {
-    if (document.getElementById('pin-input').value === CONFIG.EDIT_MODE_PIN) { 
+    const inputPin = document.getElementById('pin-input').value;
+    const requiredPin = (pendingPinMode === 'my_log') ? '1190' : CONFIG.EDIT_MODE_PIN;
+    if (inputPin === requiredPin) { 
         document.getElementById('pin-modal').style.display = 'none'; 
-        startApp(pendingPinMode); // 記憶したモードで開始する
-    } 
-    else { showMessage("❌ 暗証番号が違います。"); document.getElementById('pin-input').value = ''; }
+        startApp(pendingPinMode);
+    } else {
+        showMessage("❌ 暗証番号が違います。");
+        document.getElementById('pin-input').value = '';
+    }
 };
-
 window.toggleForm = function(id) { 
     let form = document.getElementById("form-" + id); 
     form.style.display = (form.style.display === "block") ? "none" : "block"; 
