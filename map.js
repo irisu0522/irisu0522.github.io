@@ -453,7 +453,7 @@ window.applyAccessAuthorSelection = function() {
     }
 };
 
-// --- 進入可否エリアの地図描画（複数選択対応・線の太さ半分・編集ボタン付き） ---
+// --- 進入可否エリアの地図描画（複数選択対応・線の太さ半分・スマホ用透明タップ判定付き・編集ボタン付き） ---
 window.renderAccessAreas = function() {
     ensureAccessFilterLoaded();
     accessAreasGroup.clearLayers();
@@ -477,7 +477,22 @@ window.renderAccessAreas = function() {
 
         let layer = null;
         if (shape === 'line' && Array.isArray(coords) && coords.length >= 2) {
-            layer = L.polyline(coords, { pane: 'accessPane', color: cat.color, weight: 3, opacity: 0.85 });
+            // ★変更1：見た目用の細い線（タップ判定はOFFにして透明太線に任せる）
+            L.polyline(coords, {
+                pane: 'accessPane',
+                color: cat.color,
+                weight: 3,
+                opacity: 0.85,
+                interactive: false
+            }).addTo(accessAreasGroup);
+
+            // ★変更2：スマホ用タップ判定の透明な太線（iOS対策でopacityは0.001に設定）
+            layer = L.polyline(coords, {
+                pane: 'accessPane',
+                color: cat.color,
+                weight: 24,
+                opacity: 0.001
+            });
         } else if (shape === 'circle' && Array.isArray(coords) && coords.length === 2) {
             const r = Number(row["半径"]) || 30;
             layer = L.circle(coords, { pane: 'accessPane', radius: r, color: cat.color, weight: 3, fillColor: cat.color, fillOpacity: 0.22 });
