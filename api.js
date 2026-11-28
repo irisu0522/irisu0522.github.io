@@ -34,7 +34,10 @@ async function loadData() {
         State.accessAreasData = result.accessAreas || [];
         if (typeof updateAccessAuthorFilter === 'function') updateAccessAuthorFilter();
         if (typeof renderAccessAreas === 'function') renderAccessAreas();
-        
+        // ★追加：マイログのデータを格納して描画
+        State.myLogsData = result.myLogs || [];
+        if (typeof updateMyLogAuthorFilter === 'function') updateMyLogAuthorFilter();
+        if (typeof renderMyLogs === 'function') renderMyLogs();
         // 画面のUI更新
         document.getElementById('view-count-badge').innerText = `👁️ 閲覧数: ${result.viewCount || 0}`;
         document.getElementById('data-update-date').innerText = `📅 データ最終更新日: ${result.updateDate || "未設定"}`;
@@ -224,6 +227,36 @@ window.updateAccessAreaInGAS = async function(payload) {
         redirect: 'follow',
         headers: { 'Content-Type': 'text/plain' },
         body: JSON.stringify(payload)
+    });
+    return await res.json();
+};
+// --- ★追加：マイログの保存・編集・削除通信 ---
+window.saveMyLogToGAS = async function(payload) {
+    const res = await fetch(`${CONFIG.GAS_API_URL}?t=${Date.now()}`, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify(payload)
+    });
+    return await res.json();
+};
+
+window.updateMyLogInGAS = async function(payload) {
+    const res = await fetch(`${CONFIG.GAS_API_URL}?t=${Date.now()}`, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify(payload)
+    });
+    return await res.json();
+};
+
+window.deleteMyLogFromGAS = async function(id) {
+    const res = await fetch(`${CONFIG.GAS_API_URL}?t=${Date.now()}`, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ action: 'delete_my_log', id: id })
     });
     return await res.json();
 };
