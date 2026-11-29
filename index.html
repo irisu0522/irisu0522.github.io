@@ -1,26 +1,73 @@
-<!-- スタート画面 -->
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>地水利マップ（本番システム）</title>
+    <!-- パソコン用ファビコン -->
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text x=%2250%%22 y=%2250%%22 style=%22dominant-baseline:central;text-anchor:middle;font-size:90px;%22>🚒</text></svg>">
+    <!-- スマホ（ホーム画面追加）用：確実性を高める設定 -->
+    <link rel="apple-touch-icon" href="https://images.emojipedia.org/google/android-12.0/12.3/fire-engine_1f692.png">
+    <!-- スマホアプリ化の設定 -->
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#1e293b">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="地水利マップ">
+    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/2875/2875337.png">    
+    <!-- 🌟 Leafletライブラリの読み込み -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.Default.css" />
+    <script src="https://unpkg.com/leaflet.markercluster@1.4.1/dist/leaflet.markercluster.js"></script>
+    
+    <!-- 🌟 分割したCSSファイルの読み込み -->
+    <link rel="stylesheet" href="style.css?v=3">
+</head>
+<body>
+    
+    <!-- 汎用アラートモーダル -->
+    <div id="custom-alert" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; height:100dvh; background:rgba(0,0,0,0.6); z-index:10006; align-items:center; justify-content:center;">
+        <div style="background:white; padding:20px; border-radius:10px; width:80%; max-width:300px; text-align:center; box-shadow:0 10px 25px rgba(0,0,0,0.2);">
+            <p id="custom-alert-msg" style="font-size:14px; font-weight:bold; color:#334155; line-height:1.5; margin-bottom:20px;"></p>
+            <button onclick="document.getElementById('custom-alert').style.display='none'" style="width:100%; padding:12px; background:#3b82f6; color:white; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">OK</button>
+        </div>
+    </div>
+
+    <!-- スタート画面 -->
     <div id="mode-overlay">
         <div class="mode-title">🗺️ 地水利マップシステム</div>
         <div id="data-update-date" style="margin-bottom:20px;">📅 データ最終更新日: 読込中...</div>
 
-        <!-- ★変更：各モードボタン＋右側YouTube解説ボタンの横並びレイアウト -->
+        <!-- ★変更：PC・スマホ両対応の横並びレイアウト（高さ・幅を完全統一） -->
         <style>
             .mode-row {
                 display: flex;
                 align-items: stretch;
                 gap: 8px;
-                width: 85%;
-                max-width: 320px;
+                width: 90%;
+                max-width: 340px;
                 margin-top: 8px;
+                box-sizing: border-box;
             }
             .mode-row .mode-btn {
                 flex: 1;
+                min-width: 0;
                 width: auto !important;
                 margin: 0 !important;
+                padding: 12px 10px !important;
+                font-size: 15px !important;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                white-space: nowrap;
+                box-sizing: border-box;
             }
             .video-guide-btn {
-                width: 66px;
+                width: 64px;
                 flex-shrink: 0;
+                padding: 6px 4px;
                 border-radius: 10px;
                 font-size: 11px;
                 font-weight: bold;
@@ -31,6 +78,7 @@
                 justify-content: center;
                 gap: 2px;
                 line-height: 1.1;
+                box-sizing: border-box;
                 box-shadow: 0 3px 6px rgba(0,0,0,0.12);
                 transition: transform 0.1s;
             }
@@ -103,7 +151,7 @@
         </div>
         <div class="mode-desc" style="color:#d32f2f; font-weight:bold;">※災害時専用。被災状況の共有・タイムライン記録に特化したマップ</div>
 
-        <!-- ★追加：各モードの解説動画URL管理（動画ができたら空欄 "" にURLを入れるだけ） -->
+        <!-- ★追加：各モードの解説動画URL管理 -->
         <script>
             const GUIDE_VIDEOS = {
                 view_water:  "https://youtu.be/F9kxlg80uR4", // 水利 閲覧モード（公開済み）
@@ -128,7 +176,7 @@
         </script>
 
         <!-- 💡 アプリ改善要望ボタン -->
-        <div style="width:85%; max-width:320px; margin-top:15px; margin-bottom:10px; background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:15px; text-align:center; box-shadow:0 4px 6px rgba(0,0,0,0.05);">
+        <div style="width:90%; max-width:340px; margin-top:15px; margin-bottom:10px; background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:15px; text-align:center; box-shadow:0 4px 6px rgba(0,0,0,0.05); box-sizing:border-box;">
             <p style="font-size:12px; color:#b45309; margin:0 0 10px 0; font-weight:bold;">💡 アプリ改善にご協力ください</p>
             <button onclick="document.getElementById('report-modal').style.display='flex';" style="width:100%; padding:12px; background:#f59e0b; color:white; border:none; border-radius:8px; font-weight:bold; font-size:14px; cursor:pointer; box-shadow: 0 4px 6px rgba(245, 158, 11, 0.2);">📢 不具合・要望を報告する</button>
         </div>
@@ -139,3 +187,46 @@
             恐れ入りますが、<b>このページのURLをコピーし、SafariやChromeなどの「検索アプリ」に貼り付けて</b>開き直してください。
         </div>
     </div>
+
+    <!-- 不具合・要望入力フォームモーダル -->
+    <div id="report-modal" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; height:100dvh; background:rgba(0,0,0,0.7); z-index:10006; align-items:center; justify-content:center;">
+        <div style="background:white; padding:25px; border-radius:12px; width:85%; max-width:400px;">
+            <h2 style="margin-top:0; color:#1e293b; font-size:18px; border-bottom:2px solid #cbd5e1; padding-bottom:10px;">📢 報告・要望を送信</h2>
+            <div style="margin-bottom: 15px;">
+                <label style="display:block; font-size:13px; font-weight:bold; margin-bottom:5px; color:#475569;">種類</label>
+                <select id="report-type" style="width:100%; padding:10px; border-radius:6px; border:1px solid #cbd5e1; font-size:14px;">
+                    <option value="バグ・不具合">🐛 バグ・不具合</option>
+                    <option value="機能の要望">✨ 機能の要望</option>
+                    <option value="その他">📝 その他</option>
+                </select>
+            </div>
+            <div style="margin-bottom: 20px;">
+                <label style="display:block; font-size:13px; font-weight:bold; margin-bottom:5px; color:#475569;">内容</label>
+                <textarea id="report-content" rows="4" style="width:100%; padding:10px; border-radius:6px; border:1px solid #cbd5e1; font-size:14px; box-sizing:border-box; resize:none;" placeholder="ここが動かない、こんな機能が欲しい等をご記入ください"></textarea>
+            </div>
+            <div style="display:flex; gap:10px;">
+                <button onclick="document.getElementById('report-modal').style.display='none'" style="flex:1; padding:12px; background:#94a3b8; color:white; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">キャンセル</button>
+                <button id="submit-report-btn" onclick="submitReportForm()" style="flex:1; padding:12px; background:#3b82f6; color:white; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">送信する</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 点検モードパスワード -->
+    <div id="pin-modal" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; height:100dvh; background:rgba(0,0,0,0.6); z-index:10001; align-items:center; justify-content:center;">
+        <div style="background:white; padding:20px; border-radius:10px; width:80%; max-width:300px; text-align:center;">
+            <h3 style="margin-top:0; color:#1e293b;">🔐 暗証番号入力</h3>
+            <p style="font-size:12px; color:#555; margin-bottom:15px;">4桁の暗証番号を入力してください</p>
+            <input type="number" id="pin-input" style="width:calc(100% - 20px); padding:10px; font-size:20px; text-align:center; border:1px solid #ccc; border-radius:5px; margin-bottom:15px;" placeholder="****">
+            <div style="display:flex; gap:10px;">
+                <button onclick="closePinModal()" style="flex:1; padding:12px; border:none; background:#94a3b8; color:white; border-radius:5px; font-weight:bold; cursor:pointer;">キャンセル</button>
+                <button onclick="checkPin()" style="flex:1; padding:12px; border:none; background:#ef4444; color:white; font-weight:bold; border-radius:5px; cursor:pointer;">開始する</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 効果測定モーダル -->
+    <div id="test-setup-modal" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; height:100dvh; background:rgba(0,0,0,0.7); z-index:10001; align-items:center; justify-content:center;">
+        <div style="background:white; padding:25px; border-radius:12px; width:90%; max-width:360px; text-align:center;">
+            <h2 style="margin-top:0; color:#1e293b; font-size:22px;">🎓 効果測定</h2>
+            <div style="display:flex; gap:6px; margin-bottom:15px;">
+                <button id="btn-mode-nearest" onclick="selectTestMode('nearest')" style="flex:1; padding:10px
