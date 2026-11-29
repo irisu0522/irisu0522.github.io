@@ -229,4 +229,302 @@
         <div style="background:white; padding:25px; border-radius:12px; width:90%; max-width:360px; text-align:center;">
             <h2 style="margin-top:0; color:#1e293b; font-size:22px;">🎓 効果測定</h2>
             <div style="display:flex; gap:6px; margin-bottom:15px;">
-                <button id="btn-mode-nearest" onclick="selectTestMode('nearest')" style="flex:1; padding:10px
+                <button id="btn-mode-nearest" onclick="selectTestMode('nearest')" style="flex:1; padding:10px 2px; background:#e83e8c; color:white; border:none; border-radius:5px; font-weight:bold; font-size:12px; transition:0.2s;">🔥 5ヶ所当て</button>
+                <button id="btn-mode-excavate" onclick="selectTestMode('excavate')" style="flex:1; padding:10px 2px; background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; border-radius:5px; font-weight:bold; font-size:12px; transition:0.2s;">🗺️ 全発掘</button>
+                <button id="btn-mode-target" onclick="selectTestMode('target')" style="flex:1; padding:10px 2px; background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; border-radius:5px; font-weight:bold; font-size:12px; transition:0.2s;">📍 目標物当て</button>
+            </div>
+            <div id="setup-nearest" style="display:block;">
+                <p style="font-size:12px; color:#475569; margin-bottom:15px; text-align:left;">火災現場（🔥）から<b style="color:#e83e8c;">半径200m以内にある水利（最大5ヶ所）</b>をタップで指定するモードです。</p>
+                <div style="text-align:left; margin-bottom:10px;">
+                    <label style="font-size:12px; font-weight:bold;">📍 出題エリア</label>
+                    <select id="test-area-select" style="width:100%; padding:8px; margin-top:5px; border:1px solid #cbd5e1; border-radius:5px;"></select>
+                </div>
+            </div>
+            <div id="setup-excavate" style="display:none;">
+                <p style="font-size:12px; color:#475569; margin-bottom:15px; line-height:1.5;"><b style="color:#0369a1;">現在画面に映っている範囲</b> にある全ての水利を記憶を頼りに掘り当ててください！</p>
+                <div style="text-align:left; margin-bottom:15px;">
+                    <label style="font-size:12px; font-weight:bold;">❤️ お手つき上限（ライフ）</label>
+                    <select id="test-miss-limit" style="width:100%; padding:8px; margin-top:5px; border:1px solid #cbd5e1; border-radius:5px;">
+                        <option value="3">3回まで（ハード）</option>
+                        <option value="5" selected>5回まで（ノーマル）</option>
+                        <option value="999">無制限（練習用）</option>
+                    </select>
+                </div>
+            </div>
+            <div id="setup-target" style="display:none;">
+                <p style="font-size:12px; color:#475569; margin-bottom:15px; text-align:left;">指定した管轄・種別の「目標物（交差点など）」の正確な位置をマップ上でタップして当てる訓練です。</p>
+                <div style="text-align:left; margin-bottom:10px;">
+                    <label style="font-size:12px; font-weight:bold;">🏢 管轄署</label>
+                    <select id="test-jurisdiction-select" style="width:100%; padding:8px; margin-top:5px; border:1px solid #cbd5e1; border-radius:5px;">
+                        <option value="">すべての管轄（和歌山市全域）</option>
+                    </select>
+                </div>
+                <div style="text-align:left; margin-bottom:10px;">
+                    <label style="font-size:12px; font-weight:bold;">🏷️ 目標物の種別</label>
+                    <select id="test-target-type-select" style="width:100%; padding:8px; margin-top:5px; border:1px solid #cbd5e1; border-radius:5px;">
+                        <option value="">すべての種別</option>
+                    </select>
+                </div>
+            </div>
+            <div style="text-align:left; margin-bottom:20px; background:#fff1f2; padding:10px; border-radius:5px; border:1px solid #fecdd3;">
+                <label style="font-size:12px; font-weight:bold; color:#be123c; display:flex; align-items:center; gap:8px;">
+                    <input type="checkbox" id="test-hard-mode" style="transform:scale(1.3);"> 🔥 鬼モード（許容誤差の半減）
+                </label>
+                <p style="font-size:10px; color:#be123c; margin:5px 0 0 0;">※鬼モード時は正解の判定エリアが大幅に狭くなり、より正確な位置記憶が求められます。</p>
+            </div>
+            <div style="display:flex; gap:10px;">
+                <button onclick="document.getElementById('test-setup-modal').style.display='none'" style="flex:1; padding:12px; background:#94a3b8; color:white; border:none; border-radius:6px; font-weight:bold;">戻る</button>
+                <button onclick="execTestMode()" style="flex:1; padding:12px; background:#3b82f6; color:white; border:none; border-radius:6px; font-weight:bold; box-shadow:0 4px 6px rgba(0,0,0,0.2);">テスト開始！</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- テスト中ヘッダー -->
+    <div id="test-header" style="display:none; position:fixed; top:0; left:0; width:100%; background:#1e293b; color:white; z-index:10002; padding:12px 20px; text-align:center; box-shadow:0 4px 10px rgba(0,0,0,0.3);">
+        <div id="test-progress" style="font-size:12px; color:#cbd5e1; font-weight:bold; margin-bottom:4px;"></div>
+        <div id="test-question" style="font-size:16px; font-weight:bold; margin-bottom:4px;"></div>
+        <div id="test-instruction" style="font-size:12px; color:#f59e0b; font-weight:bold;"></div>
+        <button onclick="quitTestMode()" style="position:absolute; right:15px; top:12px; background:rgba(255,255,255,0.2); border:none; color:white; padding:8px 12px; border-radius:4px; font-size:13px; font-weight:bold; cursor:pointer;">やめる</button>
+    </div>
+
+    <!-- テスト結果表示 -->
+    <div id="test-result-modal" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; height:100dvh; background:rgba(0,0,0,0.8); z-index:10003; align-items:center; justify-content:center;">
+        <div style="background:white; padding:30px; border-radius:15px; width:85%; max-width:350px; text-align:center;">
+            <h2 style="margin-top:0; color:#1e293b; font-size:24px;">🏆 訓練結果</h2>
+            <div style="margin:20px 0;">
+                <p id="test-score-label" style="font-size:14px; color:#64748b; margin:0;">正答率</p>
+                <p id="test-score-display" style="font-size:50px; font-weight:bold; color:#e83e8c; margin:0; line-height:1.1;">80%</p>
+            </div>
+            <p id="test-correct-display" style="font-size:16px; font-weight:bold; color:#334155; margin-bottom:20px;">10問中 8問 正解！</p>
+            <p id="test-message-display" style="font-size:13px; color:#059669; font-weight:bold; margin-bottom:25px; background:#ecfdf5; padding:10px; border-radius:5px; line-height:1.5;"></p>
+            <button onclick="quitTestMode()" style="width:100%; padding:14px; background:#3b82f6; color:white; border:none; border-radius:8px; font-size:16px; font-weight:bold; cursor:pointer;">通常モードに戻る</button>
+        </div>
+    </div>
+
+    <!-- UI類 -->
+    <div id="top-info-container" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; position:absolute; top:10px; left:50px; z-index:1000;">
+        <button onclick="returnToTop()" style="background:#475569; color:white; border:none; border-radius:20px; padding:6px 12px; font-weight:bold; font-size:12px; cursor:pointer; box-shadow:0 2px 5px rgba(0,0,0,0.3);">🏠 トップへ</button>
+        <button onclick="refreshMapData()" style="background:#059669; color:white; border:none; border-radius:20px; padding:6px 12px; font-weight:bold; font-size:12px; cursor:pointer; box-shadow:0 2px 5px rgba(0,0,0,0.3);">🔄 更新</button>
+        <div id="current-mode-badge"></div>
+        <div id="view-count-badge">👁️ 閲覧数: 取得中...</div>
+    </div>
+    
+    <div id="print-title">
+        <h1 style="font-size: 20px; margin-bottom: 5px;">地水利点検状況 報告書</h1>
+        <p style="font-size: 11px; margin: 0; color: #555;">出力日: <span id="print-date"></span> | フィルタ条件適用済リスト</p>
+    </div>
+    
+    <div id="main-container">
+        <!-- 検索パネル -->
+        <div id="search-panel">
+            <div class="search-tabs">
+                <button id="tab-water" class="search-tab active" onclick="switchSearchTab('water')">🚰 水利</button>
+                <button id="tab-target" class="search-tab" onclick="switchSearchTab('target')">📍 目標物</button>
+            </div>
+
+            <div id="filter-group-water" class="filter-group active">
+                <select id="filter-category"><option value="">🏢 すべての設置区分</option><option value="公設">公設のみ</option><option value="私設">私設のみ</option></select>
+                <div class="multi-select-container" id="filter-area-container">
+                    <div class="multi-select-button" id="filter-area-btn" onclick="document.getElementById('filter-area-dropdown').style.display = document.getElementById('filter-area-dropdown').style.display === 'block' ? 'none' : 'block';">🌐 すべての地区</div>
+                    <div class="multi-select-dropdown" id="filter-area-dropdown"></div>
+                </div>
+                <select id="filter-status"><option value="">🟢 すべての状態</option><option value="要点検">🔴 要点検のみ</option><option value="点検済">🔵 点検済のみ</option></select>
+                <select id="filter-error"><option value="">⚠️ 異常の種類 (すべて)</option><option value="異常あり">🚨 異常あり</option><option value="なし">✅ 異常なし</option><option value="蓋開閉困難">🔧 蓋開閉困難</option><option value="土没">🍂 土没</option><option value="水没">💧 水没</option><option value="バルブ開閉不良">⚙️ バルブ不良</option><option value="道路陥没（大）">🕳️ 陥没（大）</option><option value="道路陥没（小）">🕳️ 陥没（小）</option><option value="塗装剥がれ">🎨 塗装剥がれ</option><option value="塗装間違い">❌ 塗装間違い</option><option value="その他">❓ その他</option></select>
+                <select id="filter-photo"><option value="">📸 写真の有無 (すべて)</option><option value="あり">🖼️ 写真あり</option><option value="なし">❌ 写真なし</option></select>
+                <select id="filter-paint"><option value="">🎨 塗装レベル (すべて)</option><option value="100%">100%</option><option value="50%">50%</option><option value="0%">0%</option></select>
+                <div class="date-group"><input type="date" id="filter-date" placeholder="点検日"><select id="filter-date-cond" style="min-width: 90px; flex-grow: 0;"><option value="before">以前に点検</option><option value="after">以降に点検</option></select></div>
+                <div class="date-group"><input type="date" id="filter-photo-date" placeholder="写真更新日"><select id="filter-photo-date-cond" style="min-width: 90px; flex-grow: 0;"><option value="after">以降に写真追加</option><option value="before">以前に写真追加</option></select></div>
+                <input type="text" id="search-text" placeholder="水利番号などで検索...">
+            </div>
+
+            <div id="filter-group-target" class="filter-group">
+                <select id="filter-target-jurisdiction"><option value="">🏢 すべての管轄</option></select>
+                <select id="filter-target-type"><option value="">🏷️ すべての種別</option></select>
+                <input type="text" id="filter-target-name" placeholder="目標物名称で検索..." style="width: 100%;">
+            </div>
+
+            <div id="search-buttons">
+                <button id="search-btn" style="flex: 2;">検索・絞り込み</button>
+                <button id="reset-btn" style="flex: 1; background-color: #6c757d;">リセット</button>
+            </div>
+        </div>
+
+        <div id="loading">📡 最新データを読み込み中...</div>
+        <div id="map"></div>
+        
+        <div class="side-btn-container" id="main-side-btns">
+            <button id="search-toggle-btn" class="action-btn btn-search"><span class="btn-icon">🔍</span><span class="btn-text pc-only">検索/絞込</span><span class="btn-text sp-only">検索</span></button>
+            <button id="list-toggle-btn" class="action-btn btn-list"><span class="btn-icon">📊</span><span class="btn-text pc-only">リスト(<span id="list-count">0</span>)</span><span class="btn-text sp-only">リスト</span></button>
+            <button id="today-list-btn" class="action-btn btn-today"><span class="btn-icon">📅</span><span class="btn-text pc-only">今日の点検</span><span class="btn-text sp-only">今日</span></button>
+            <button id="gps-btn" class="action-btn btn-gps"><span class="btn-icon">📍</span><span class="btn-text pc-only">現在地</span><span class="btn-text sp-only">現在地</span></button>
+        </div>
+    </div>
+
+    <!-- リスト表示パネル -->
+    <div id="list-container">
+        <div class="list-header">
+            <h3>📊 抽出一覧リスト (<span id="table-count">0</span>件)</h3>
+            <div class="list-btn-group">
+                <button class="list-btn btn-csv" onclick="downloadCSV()">📥 Excel出力</button>
+                <button class="list-btn btn-print" onclick="printReport()">🖨️ 報告書印刷</button>
+                <button class="list-btn btn-close" id="list-close-btn">✕ 閉じる</button>
+            </div>
+        </div>
+        <div class="table-wrapper">
+            <table class="result-table">
+                <thead id="table-head"></thead>
+                <tbody id="table-body"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 🚨 エマージェンシーモード用 UI（ここから） -->
+    <!-- ========================================== -->
+    
+    <!-- 1. モード切り替えボタン（右上に配置） -->
+    <button id="emergency-toggle-btn" style="display: none; position: absolute; top: 60px; right: 10px; z-index: 1000; background-color: #d32f2f; color: white; border: none; padding: 10px 15px; border-radius: 5px; font-weight: bold; box-shadow: 0 2px 5px rgba(0,0,0,0.3);">
+        🚨 緊急モード
+    </button>
+
+    <!-- 2. 地図中央のターゲット照準 -->
+    <div id="emergency-crosshair" style="display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1000; font-size: 40px; color: red; pointer-events: none; text-shadow: 0 0 5px white;">
+        ＋
+    </div>
+
+    <!-- 3. 下部の「ここに記録」ボタン -->
+    <div id="emergency-action-panel" style="display: none; position: absolute; bottom: 120px; left: 50%; transform: translateX(-50%); z-index: 1000; width: 90%; max-width: 400px;">
+        <button id="emergency-record-btn" style="width: 100%; background-color: #d32f2f; color: white; font-size: 18px; font-weight: bold; padding: 15px; border: none; border-radius: 30px; box-shadow: 0 4px 6px rgba(0,0,0,0.4);">
+            📍 照準の位置に記録する
+        </button>
+        <!-- 🌟 左上に隔離した安全な災害収束ボタン -->
+        <button id="emergency-archive-btn" style="display: none; position: absolute; top: 60px; left: 10px; z-index: 1000; background-color: #475569; color: white; border: none; padding: 10px 15px; border-radius: 5px; font-weight: bold; box-shadow: 0 2px 5px rgba(0,0,0,0.3);">
+            📁 災害収束（リセット）
+        </button>
+    </div>
+
+    <!-- 4. 記録用入力フォーム（モーダル画面） -->
+    <div id="emergency-modal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); z-index: 2000; justify-content: center; align-items: center;">
+        <div style="background: white; padding: 20px; border-radius: 10px; width: 90%; max-width: 400px; max-height: 90vh; overflow-y: auto;">
+            <h3 style="margin-top: 0; color: #d32f2f; border-bottom: 2px solid #d32f2f; padding-bottom: 5px;">🚨 被災状況の記録</h3>
+            
+            <label style="font-weight:bold; display:block; margin-top:10px;">災害種別</label>
+            <select id="em-type" style="width: 100%; padding: 10px; margin-bottom: 10px; font-size: 16px;">
+                <option value="土砂崩れ">⛰️ 土砂崩れ</option>
+                <option value="冠水">🌊 冠水</option>
+                <option value="倒木">🌲 倒木</option>
+                <option value="火災">🔥 火災</option>
+                <option value="その他">❓ その他</option>
+            </select>
+
+            <label style="font-weight:bold; display:block;">担当隊</label>
+            <input list="team-list" id="em-team" placeholder="例: 中警防1, 東救急" style="width: 100%; padding: 10px; margin-bottom: 10px; font-size: 16px; box-sizing: border-box;">
+            <datalist id="team-list">
+                <option value="中指揮1"></option>
+                <option value="中警防1"></option>
+                <option value="中警防2"></option>
+                <option value="中タンク"></option>
+                <option value="中化学"></option>
+                <option value="中梯子"></option>
+                <option value="中救工1"></option>
+                <option value="中救工2"></option>
+                <option value="中支援1"></option>
+                <option value="中搬送1"></option>
+                <option value="中広報1"></option>
+                <option value="中救急1"></option>
+                <option value="中救急2"></option>
+                <option value="宮前救急1"></option>
+                <option value="宮前救急2"></option>
+                <option value="宮前ポンプ1"></option>
+                <option value="宮前ポンプ2"></option>
+                <option value="南救急1"></option>
+                <option value="南ポンプ1"></option>
+                <option value="南タンク1"></option>
+                <option value="南化学1"></option>
+                <option value="南搬送1"></option>
+                <option value="南広報1"></option>
+                <option value="東救急1"></option>
+                <option value="東指揮1"></option>
+                <option value="東ポンプ1"></option>
+                <option value="東ポンプ2"></option>
+                <option value="東化学"></option>
+                <option value="東梯子"></option>
+                <option value="東搬送"></option>
+                <option value="東広報"></option>
+                <option value="岡崎救急"></option>
+                <option value="岡崎ポンプ"></option>
+                <option value="岡崎タンク"></option>
+                <option value="岡崎救工1"></option>
+                <option value="岡崎救工2"></option>
+                <option value="岡崎搬送"></option>
+                <option value="四箇郷救急"></option>
+                <option value="四箇郷ポンプ"></option>
+                <option value="河南救急"></option>
+                <option value="河南ポンプ"></option>
+                <option value="北救急1"></option>
+                <option value="北救急2"></option>
+                <option value="北救急3"></option>
+                <option value="北指揮1"></option>
+                <option value="北ポンプ1"></option>
+                <option value="北ポンプ2"></option>
+                <option value="北梯子"></option>
+                <option value="北救工"></option>
+                <option value="北搬送"></option>
+                <option value="北広報1"></option>
+                <option value="北広報2"></option>
+                <option value="紀伊救急"></option>
+                <option value="紀伊ポンプ"></option>
+                <option value="紀伊タンク"></option>
+                <option value="紀伊搬送"></option>
+                <option value="紀伊広報"></option>
+                <option value="鳴滝救急"></option>
+                <option value="鳴滝ポンプ"></option>
+                <option value="加太救急"></option>
+                <option value="加太ポンプ1"></option>
+                <option value="加ポンプ2"></option>
+            </datalist>
+
+            <label style="font-weight:bold; display:block;">進捗ステータス</label>
+            <select id="em-status" style="width: 100%; padding: 10px; margin-bottom: 10px; font-size: 16px;">
+                <option value="未着手">🔴 未着手（発見のみ）</option>
+                <option value="活動中">🟡 活動中</option>
+                <option value="完了">⚪ 完了</option>
+            </select>
+
+            <label style="font-weight:bold; display:block;">処置内容・メモ</label>
+            <input type="text" id="em-memo" placeholder="状況などを簡潔に入力" style="width: 100%; padding: 10px; margin-bottom: 15px; font-size: 16px; box-sizing: border-box;">
+
+            <label style="font-weight:bold; display:block;">現場写真</label>
+            <input type="file" id="em-photo" accept="image/*" multiple style="margin-bottom: 20px;">
+
+            <div style="display: flex; justify-content: space-between;">
+                <button id="em-cancel-btn" style="padding: 12px 20px; background: #666; color: white; border: none; border-radius: 5px; font-weight:bold;">キャンセル</button>
+                <button id="em-submit-btn" style="padding: 12px 20px; background: #d32f2f; color: white; font-weight: bold; border: none; border-radius: 5px;">送信する</button>
+            </div>
+        </div>
+    </div>
+    <!-- ========================================== -->
+    <!-- 🚨 エマージェンシーモード用 UI（ここまで） -->
+    <!-- ========================================== --> 
+
+    <!-- 🌟 分割したJSファイルの読み込み -->
+    <script src="api.js?v=3"></script>
+    <script src="app.js?v=3"></script>
+    <script src="map.js?v=3"></script>
+    <script src="test_mode.js"></script>
+    <script>
+        // 裏方ファイルの登録
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', function() {
+                navigator.serviceWorker.register('./sw.js');
+            });
+        }
+    </script>
+
+    <!-- 📄 PDF出力用の個別台帳レイアウト（通常時は非表示） -->
+    <div id="pdf-report-container">
+        <!-- ここにJavaScriptで自動的に台帳が流し込まれます -->
+    </div>
+  
+</body>
+</html>
