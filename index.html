@@ -115,11 +115,11 @@
         </div>
         <div class="mode-desc">目標物の確認・検索モード（編集不可）</div>
         
-        <!-- 3. 水利 点検モード（準備中） -->
+       <!-- 3. 水利 点検モード（動画公開済み） -->
         <div class="mode-row">
             <button class="mode-btn mode-edit" onclick="promptPasscode('edit')">🛠️ 水利 点検モード</button>
-            <button type="button" class="video-guide-btn wip" onclick="openGuideVideo('edit')">
-                <span style="font-size:15px;">🎬</span><span>準備中</span>
+            <button type="button" class="video-guide-btn ready" onclick="openGuideVideo('edit')">
+                <span style="font-size:16px;">▶</span><span>動画</span>
             </button>
         </div>
         <div class="mode-desc">現場で点検結果を入力・送信するモード</div>
@@ -155,8 +155,8 @@
         <script>
            const GUIDE_VIDEOS = {
                 view_water:  "https://youtu.be/F9kxlg80uR4", // 水利 閲覧モード（公開済み）
-                view_target: "https://youtu.be/v0wWmWVHSZw", // ★変更：目標物 閲覧モード（公開済み）
-                edit:        "", // 水利 点検モード
+                view_target: "https://youtu.be/v0wWmWVHSZw", // 目標物 閲覧モード（公開済み）
+                edit:        "https://youtu.be/TyPeG0bX-Ss", // ★変更：水利 点検モード（公開済み）
                 photo_only:  "", // 非番パトロールモード
                 my_log:      "", // マイログモード
                 emergency:   ""  // エマージェンシーモード
