@@ -299,7 +299,8 @@ const ACCESS_CATEGORIES = {
     green:  { label: '🟢 中型車両可能',     color: '#16a34a', placeholder: '例：中型ポンプ車まで進入可' },
     yellow: { label: '🟡 救急車ギリギリ',   color: '#f59e0b', placeholder: '例：幅員2.1m・夜間路駐注意' },
     red:    { label: '🔴 車両進入不能',     color: '#dc2626', placeholder: '例：幅員1.5m・ホース延長のみ' },
-    flood:  { label: '🌊 冠水箇所（履歴）', color: '#06b6d4', dashArray: '8, 6', placeholder: '例：２０ｍｍ時に冠水履歴あり・通行不可等' }, // ★追加：シアン＋破線
+    flood:  { label: '🌊 冠水箇所（注意）', color: '#06b6d4', dashArray: '8, 6', placeholder: '例：大雨時にアンダーパス冠水・通行不可' },
+    pink:   { label: '🩷 通り名・幹線道路', color: '#ec4899', isHighlighter: true, showLabel: true, placeholder: '例：けやき大通り（1行目が地図にラベル表示されます）' }, // ★追加：蛍光ペン風ピンク＋ラベル表示
     purple: { label: '🟣 その他（自由）',   color: '#9333ea', placeholder: '例：奥の空き地で転回可能' }
 };
 
