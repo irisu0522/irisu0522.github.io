@@ -295,11 +295,12 @@ function openImageModal(imgUrl) {
 // ==========================================
 
 const ACCESS_CATEGORIES = {
-    blue:   { label: '🔵 大型車両可能',   color: '#2563eb', placeholder: '例：見た目は狭いが大型進入可' },
-    green:  { label: '🟢 中型車両可能',   color: '#16a34a', placeholder: '例：中型ポンプ車まで進入可' },
-    yellow: { label: '🟡 救急車ギリギリ', color: '#f59e0b', placeholder: '例：幅員2.1m・夜間路駐注意' },
-    red:    { label: '🔴 車両進入不能',   color: '#dc2626', placeholder: '例：幅員1.5m・ホース延長のみ' },
-    purple: { label: '🟣 その他（自由）', color: '#9333ea', placeholder: '例：奥の空き地で転回可能' }
+    blue:   { label: '🔵 大型車両可能',     color: '#2563eb', placeholder: '例：見た目は狭いが大型進入可' },
+    green:  { label: '🟢 中型車両可能',     color: '#16a34a', placeholder: '例：中型ポンプ車まで進入可' },
+    yellow: { label: '🟡 救急車ギリギリ',   color: '#f59e0b', placeholder: '例：幅員2.1m・夜間路駐注意' },
+    red:    { label: '🔴 車両進入不能',     color: '#dc2626', placeholder: '例：幅員1.5m・ホース延長のみ' },
+    flood:  { label: '🌊 冠水箇所（履歴）', color: '#06b6d4', dashArray: '8, 6', placeholder: '例：２０ｍｍ時に冠水履歴あり・通行不可等' }, // ★追加：シアン＋破線
+    purple: { label: '🟣 その他（自由）',   color: '#9333ea', placeholder: '例：奥の空き地で転回可能' }
 };
 
 const ACCESS_FILTER_STORAGE_KEY = 'suiri_access_author_filter_v2';
@@ -480,13 +481,17 @@ window.renderAccessAreas = function() {
         if (!coords) return;
 
         let layer = null;
+        const lineWeight = cat.dashArray ? 4 : 3; // ★変更：破線の冠水箇所は少し太めにして視認性アップ
+        const dashOpt = cat.dashArray || null;    // ★追加：破線設定
+
         if (shape === 'line' && Array.isArray(coords) && coords.length >= 2) {
             // 見た目用の細い線（タップ判定はOFFにして透明太線に任せる）
             L.polyline(coords, {
                 pane: 'accessPane',
                 color: cat.color,
-                weight: 3,
-                opacity: 0.85,
+                weight: lineWeight,
+                opacity: 0.9,
+                dashArray: dashOpt, // ★追加：冠水箇所を破線で描画
                 interactive: false
             }).addTo(accessAreasGroup);
 
@@ -499,9 +504,24 @@ window.renderAccessAreas = function() {
             });
         } else if (shape === 'circle' && Array.isArray(coords) && coords.length === 2) {
             const r = Number(row["半径"]) || 30;
-            layer = L.circle(coords, { pane: 'accessPane', radius: r, color: cat.color, weight: 3, fillColor: cat.color, fillOpacity: 0.22 });
+            layer = L.circle(coords, {
+                pane: 'accessPane',
+                radius: r,
+                color: cat.color,
+                weight: lineWeight,
+                dashArray: dashOpt, // ★追加：円の枠線も破線に対応
+                fillColor: cat.color,
+                fillOpacity: 0.25
+            });
         } else if (shape === 'polygon' && Array.isArray(coords) && coords.length >= 3) {
-            layer = L.polygon(coords, { pane: 'accessPane', color: cat.color, weight: 3, fillColor: cat.color, fillOpacity: 0.22 });
+            layer = L.polygon(coords, {
+                pane: 'accessPane',
+                color: cat.color,
+                weight: lineWeight,
+                dashArray: dashOpt, // ★追加：多角形の枠線も破線に対応
+                fillColor: cat.color,
+                fillOpacity: 0.25
+            });
         }
         if (!layer) return;
 
