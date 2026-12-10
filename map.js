@@ -482,17 +482,21 @@ window.renderAccessAreas = function() {
         if (!coords) return;
 
         let layer = null;
-        const lineWeight = cat.dashArray ? 4 : 3; // ★変更：破線の冠水箇所は少し太めにして視認性アップ
-        const dashOpt = cat.dashArray || null;    // ★追加：破線設定
+        // ★変更：蛍光ペン風（太さ6・半透明）・冠水破線（太さ4）・通常（太さ3）を自動切替
+        const lineWeight = cat.isHighlighter ? 6 : (cat.dashArray ? 4 : 3);
+        const lineOpacity = cat.isHighlighter ? 0.55 : (cat.dashArray ? 0.9 : 0.85);
+        const dashOpt = cat.dashArray || null;
 
         if (shape === 'line' && Array.isArray(coords) && coords.length >= 2) {
-            // 見た目用の細い線（タップ判定はOFFにして透明太線に任せる）
+            // 見た目用の線（タップ判定はOFFにして透明太線に任せる）
             L.polyline(coords, {
                 pane: 'accessPane',
                 color: cat.color,
                 weight: lineWeight,
-                opacity: 0.9,
-                dashArray: dashOpt, // ★追加：冠水箇所を破線で描画
+                opacity: lineOpacity,
+                dashArray: dashOpt,
+                lineCap: 'round',
+                lineJoin: 'round',
                 interactive: false
             }).addTo(accessAreasGroup);
 
@@ -510,7 +514,7 @@ window.renderAccessAreas = function() {
                 radius: r,
                 color: cat.color,
                 weight: lineWeight,
-                dashArray: dashOpt, // ★追加：円の枠線も破線に対応
+                dashArray: dashOpt,
                 fillColor: cat.color,
                 fillOpacity: 0.25
             });
@@ -519,14 +523,63 @@ window.renderAccessAreas = function() {
                 pane: 'accessPane',
                 color: cat.color,
                 weight: lineWeight,
-                dashArray: dashOpt, // ★追加：多角形の枠線も破線に対応
+                dashArray: dashOpt,
                 fillColor: cat.color,
                 fillOpacity: 0.25
             });
         }
         if (!layer) return;
 
-        const memoHtml = row["メモ"] ? escapeHtml(row["メモ"]).replace(/\n/g, '<br>') : '（メモなし）';
+        // ★追加：通り名（ピンク）のメモ1行目を地図上に常時ラベル表示
+        const rawMemo = String(row["メモ"] || "").trim();
+        if (cat.showLabel && rawMemo) {
+            const labelText = rawMemo.split(/\r?\n/)[0].trim();
+            let labelPos = null;
+
+            if (shape === 'line' && Array.isArray(coords) && coords.length >= 2) {
+                // 線の総距離のちょうど中間地点を算出（カーブした通りでも線上に配置）
+                let totalDist = 0;
+                const segDists = [];
+                for (let i = 1; i < coords.length; i++) {
+                    const d = map.distance(coords[i - 1], coords[i]);
+                    segDists.push(d);
+                    totalDist += d;
+                }
+                const halfDist = totalDist / 2;
+                let acc = 0;
+                labelPos = coords[0];
+                for (let i = 0; i < segDists.length; i++) {
+                    if (acc + segDists[i] >= halfDist && segDists[i] > 0) {
+                        const ratio = (halfDist - acc) / segDists[i];
+                        labelPos = [
+                            coords[i][0] + (coords[i + 1][0] - coords[i][0]) * ratio,
+                            coords[i][1] + (coords[i + 1][1] - coords[i][1]) * ratio
+                        ];
+                        break;
+                    }
+                    acc += segDists[i];
+                }
+            } else if (shape === 'circle') {
+                labelPos = coords;
+            } else if (shape === 'polygon') {
+                labelPos = layer.getBounds().getCenter();
+            }
+
+            if (labelPos) {
+                const streetIcon = L.divIcon({
+                    className: '',
+                    iconSize: [0, 0],
+                    html: `<div style="position:relative; transform:translate(-50%,-50%); display:inline-block; white-space:nowrap; background:rgba(255,255,255,0.92); color:#be185d; border:1.5px solid #ec4899; border-radius:4px; padding:1px 6px; font-size:11px; font-weight:bold; box-shadow:0 1px 4px rgba(0,0,0,0.25); pointer-events:none;">${escapeHtml(labelText)}</div>`
+                });
+                L.marker(labelPos, {
+                    pane: 'accessPane',
+                    icon: streetIcon,
+                    interactive: false
+                }).addTo(accessAreasGroup);
+            }
+        }
+
+        const memoHtml = rawMemo ? escapeHtml(rawMemo).replace(/\n/g, '<br>') : '（メモなし）';
         const actionBtnsHtml = (State.appMode === 'photo_only')
             ? `<div style="display:flex; gap:6px; margin-top:10px;">
                    <button onclick="openAccessEditModal('${escapeHtml(row["ID"])}')" style="flex:1; padding:8px; background:#2563eb; color:#fff; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">✏️ 色・メモを編集</button>
