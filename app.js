@@ -351,55 +351,111 @@ window.downloadCSV = function() {
     }
 };
 
-// --- PDF台帳出力機能 ---
-window.printReport = function() { 
-    if (State.searchTab !== 'water' || State.currentFilteredData.length === 0) {
-        return showMessage("出力する水利データがありません。リストを抽出してください。");
+// --- ★変更：報告書印刷機能（抽出一覧リストと同じシンプルな一覧表レイアウト） ---
+window.printReport = function() {
+    const isWater = (State.searchTab === 'water');
+    const targetList = isWater ? State.currentFilteredData : State.currentTargetFilteredData;
+
+    if (!targetList || targetList.length === 0) {
+        return showMessage("印刷するデータがありません。リストを抽出してください。");
     }
 
-    let container = document.getElementById('pdf-report-container');
-    container.innerHTML = '';
-    let todayStr = `${new Date().getFullYear()}年${new Date().getMonth()+1}月${new Date().getDate()}日`;
+    const container = document.getElementById('pdf-report-container');
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`;
+    const titleText = isWater ? '地水利点検状況 一覧報告書' : '目標物 一覧報告書';
 
-    State.currentFilteredData.forEach((row) => {
-        let categoryText = isPublicWater(row["水利番号"]) ? "公設" : "私設";
-        let isAlert = row["要調査"] === "要点検" ? "🔴 要点検" : "🟢 点検済";
-
-        let farImgUrl = row["遠景写真"] ? getDriveImageUrl(row["遠景写真"]) : "";
-        let nearImgUrl = row["近景写真"] ? getDriveImageUrl(row["近景写真"]) : "";
-        let photoDateStr = row["写真更新日"] ? `（更新：${row["写真更新日"]}）` : "";
-
-        let photoHtml = '';
-        if (farImgUrl || nearImgUrl) {
-            photoHtml = `<div class="pdf-photo-area">`;
-            if (farImgUrl) photoHtml += `<div class="pdf-photo-box"><div class="pdf-photo-label">📸 遠景写真 ${photoDateStr}</div><img src="${farImgUrl}" referrerpolicy="no-referrer"></div>`;
-            if (nearImgUrl) photoHtml += `<div class="pdf-photo-box"><div class="pdf-photo-label">📸 近景写真（異常箇所） ${photoDateStr}</div><img src="${nearImgUrl}" referrerpolicy="no-referrer"></div>`;
-            photoHtml += `</div>`;
-        } else {
-            photoHtml = `<div style="text-align:center; padding: 40px; color:#94a3b8; border: 1px dashed #cbd5e1;">写真データは添付されていません</div>`;
-        }
-
-        let pageHtml = `
-            <div class="pdf-page">
-                <div class="pdf-header">
-                    <h1 class="pdf-title">地水利 点検・調査台帳</h1>
-                    <div class="pdf-date">出力日：${todayStr}</div>
-                </div>
-                <table class="pdf-table">
-                    <tr><th>水利番号</th><td style="font-weight:bold; font-size:16px;">${row["水利番号"]}</td></tr>
-                    <tr><th>地区 / 設置区分</th><td>${row["地区"] || "-"} / ${categoryText}</td></tr>
-                    <tr><th>水利種別</th><td>${row["水利種別"]}</td></tr>
-                    <tr><th>点検状況</th><td style="font-weight:bold;">${isAlert} (前回調査日: ${row["前回調査日"] || "未実施"})</td></tr>
-                    <tr><th>点検結果 / 異常</th><td>${row["点検結果"] || "-"} / ${row["異常の種類"] || "-"}</td></tr>
-                    <tr><th>コメント</th><td>${row["コメント"] || "-"}</td></tr>
-                </table>
-                ${photoHtml}
+    // 印刷専用のシンプル一覧レイアウトCSS（A4横向き・各ページにヘッダー自動表示）
+    let html = `
+        <style>
+            @page { size: A4 landscape; margin: 10mm; }
+            .simple-print-wrap { font-family: sans-serif; color: #1e293b; width: 100%; }
+            .simple-print-header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #1e293b; padding-bottom: 6px; margin-bottom: 10px; }
+            .simple-print-header h1 { font-size: 16px; margin: 0; color: #0f172a; }
+            .simple-print-meta { font-size: 11px; color: #475569; }
+            .simple-print-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+            .simple-print-table thead { display: table-header-group; }
+            .simple-print-table tr { page-break-inside: avoid; break-inside: avoid; }
+            .simple-print-table th { background: #334155 !important; color: #ffffff !important; padding: 6px 4px; border: 1px solid #475569; text-align: center; white-space: nowrap; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .simple-print-table td { padding: 5px 4px; border: 1px solid #cbd5e1; vertical-align: middle; word-break: break-word; }
+            .simple-print-table tbody tr:nth-child(even) { background: #f8fafc !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .print-badge-ok { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: bold; background: #3b82f6 !important; color: #fff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .print-badge-alert { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: bold; background: #ef4444 !important; color: #fff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .print-thumb { width: 34px; height: 34px; object-fit: cover; border-radius: 3px; border: 1px solid #cbd5e1; display: block; margin: 0 auto; }
+        </style>
+        <div class="simple-print-wrap">
+            <div class="simple-print-header">
+                <h1>${titleText}</h1>
+                <div class="simple-print-meta">出力日：${todayStr} ／ 抽出件数：${targetList.length}件</div>
             </div>
-        `;
-        container.innerHTML += pageHtml;
-    });
+            <table class="simple-print-table">
+    `;
 
-    setTimeout(() => { window.print(); }, 500); 
+    if (isWater) {
+        html += `
+                <thead>
+                    <tr>
+                        <th>水利番号</th><th>地区</th><th>種別</th><th>区分</th><th>前回調査日</th>
+                        <th>写真</th><th>要調査</th><th>点検結果</th><th>異常の種類</th><th>コメント</th>
+                    </tr>
+                </thead>
+                <tbody>
+        `;
+        targetList.forEach(row => {
+            const categoryText = isPublicWater(row["水利番号"]) ? "公設" : "私設";
+            const badgeClass = (row["要調査"] === "要点検") ? "print-badge-alert" : "print-badge-ok";
+
+            // 写真サムネイル（LGWAN対応のGoogle CDN形式を維持）
+            let photoHtml = '<span style="color:#94a3b8; font-size:9px;">未添付</span>';
+            const imgSrc = row["遠景写真"] || row["近景写真"];
+            if (imgSrc) {
+                const match = imgSrc.match(/\/d\/(.*?)\//);
+                if (match && match[1]) {
+                    const cdnUrl = `https://lh3.googleusercontent.com/d/${match[1]}`;
+                    photoHtml = `<img src="${cdnUrl}" referrerpolicy="no-referrer" class="print-thumb" onerror="this.style.display='none'">`;
+                }
+            }
+
+            html += `
+                    <tr>
+                        <td style="font-weight:bold; white-space:nowrap;">${row["水利番号"] || "-"}</td>
+                        <td style="text-align:center;">${row["地区"] || "-"}</td>
+                        <td style="text-align:center; white-space:nowrap;">${row["水利種別"] || "-"}</td>
+                        <td style="text-align:center; white-space:nowrap;">${categoryText}</td>
+                        <td style="text-align:center; white-space:nowrap; font-weight:bold; color:#0369a1;">${row["前回調査日"] || "未実施"}</td>
+                        <td style="text-align:center;">${photoHtml}</td>
+                        <td style="text-align:center; white-space:nowrap;"><span class="${badgeClass}">${row["要調査"] || "-"}</span></td>
+                        <td style="text-align:center;">${row["点検結果"] || "-"}</td>
+                        <td style="text-align:center;">${row["異常の種類"] || "-"}</td>
+                        <td>${row["コメント"] || "-"}</td>
+                    </tr>
+            `;
+        });
+    } else {
+        // 目標物タブ表示時の印刷
+        html += `
+                <thead>
+                    <tr><th>目標物名称</th><th>種別</th><th>管轄署</th><th>住所</th></tr>
+                </thead>
+                <tbody>
+        `;
+        targetList.forEach(row => {
+            html += `
+                    <tr>
+                        <td style="font-weight:bold;">${row["名称"] || "-"}</td>
+                        <td style="text-align:center;">${row["種別"] || "-"}</td>
+                        <td style="text-align:center;">${row["管轄署"] || "-"}</td>
+                        <td>${row["住所"] || "-"}</td>
+                    </tr>
+            `;
+        });
+    }
+
+    html += `</tbody></table></div>`;
+    container.innerHTML = html;
+
+    // 画像の読み込みを少し待ってから印刷ダイアログを開く
+    setTimeout(() => { window.print(); }, 400);
 };
 
 // --- DOM読み込み後のイベント設定 ---
