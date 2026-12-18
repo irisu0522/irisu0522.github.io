@@ -631,35 +631,31 @@ window.renderAccessAreas = function() {
             layer.bindPopup(popupHtml).addTo(targetGroup);
         }
 
-        // ★変更：通り名・地区エリア・受援拠点の白背景枠付きバッジ表示（受援拠点はズーム13以下で丸アイコン化）
+        // ★変更：受援拠点・地区・通り名のすべてをズーム連動バッジ化（ズーム13以下は丸アイコンのみ）
         const baseFallback = isAidBase ? cat.label : (isDistrict ? '（地区名未入力）' : '');
         const displayLabel = labelText || baseFallback;
 
         if (cat.showLabel && displayLabel && labelPos) {
             const canTapBadge = isAidBase || (isDistrict && isPhotoMode);
-            let badgeHtml = '';
+            const iconChar = isAidBase ? (cat.icon || '📍') : (isDistrict ? '🗺️' : '🛣️');
+            const cleanText = displayLabel.startsWith(iconChar)
+                ? displayLabel.slice(iconChar.length).trim()
+                : displayLabel;
 
-            if (isAidBase) {
-                // 受援拠点：アイコン部と文字部を分離（ズーム13以下で文字部だけ自動非表示）
-                const iconChar = cat.icon || '📍';
-                const cleanText = displayLabel.startsWith(iconChar)
-                    ? displayLabel.slice(iconChar.length).trim()
-                    : displayLabel;
-                const fullTitle = `${iconChar} ${cleanText}`;
+            const badgeTypeClass = isAidBase ? 'aidbase-badge' : (isDistrict ? 'district-badge' : 'street-badge');
+            const textColor      = isAidBase || isDistrict ? drawColor : '#be185d';
+            const borderColor    = isAidBase || isDistrict ? drawColor : '#ec4899';
+            const borderWidth    = isAidBase || isDistrict ? '2px' : '1.5px';
+            const fontSize       = isAidBase || isDistrict ? '12px' : '11px';
+            const padding        = isAidBase || isDistrict ? '2px 8px' : '1px 6px';
+            const radius         = isAidBase || isDistrict ? '6px' : '4px';
 
-                badgeHtml = `
-                    <div class="aidbase-badge" title="${escapeHtml(fullTitle)}" style="position:relative; transform:translate(-50%,-50%); display:inline-flex; align-items:center; justify-content:center; gap:3px; white-space:nowrap; background:rgba(255,255,255,0.95); color:${drawColor}; border:2px solid ${drawColor}; border-radius:6px; padding:2px 8px; font-size:12px; font-weight:bold; box-shadow:0 2px 5px rgba(0,0,0,0.25); pointer-events:auto; cursor:pointer; box-sizing:border-box;">
-                        <span class="aidbase-icon">${iconChar}</span>
-                        <span class="aidbase-text">${escapeHtml(cleanText)}</span>
-                    </div>
-                `;
-            } else {
-                // 地区エリア・通り名：従来通り
-                const badgeStyle = isDistrict
-                    ? `position:relative; transform:translate(-50%,-50%); display:inline-block; white-space:nowrap; background:rgba(255,255,255,0.95); color:${drawColor}; border:2px solid ${drawColor}; border-radius:6px; padding:2px 8px; font-size:12px; font-weight:bold; box-shadow:0 2px 5px rgba(0,0,0,0.25); pointer-events:${canTapBadge ? 'auto' : 'none'}; cursor:${canTapBadge ? 'pointer' : 'default'};`
-                    : `position:relative; transform:translate(-50%,-50%); display:inline-block; white-space:nowrap; background:rgba(255,255,255,0.92); color:#be185d; border:1.5px solid #ec4899; border-radius:4px; padding:1px 6px; font-size:11px; font-weight:bold; box-shadow:0 1px 4px rgba(0,0,0,0.25); pointer-events:none;`;
-                badgeHtml = `<div style="${badgeStyle}">${escapeHtml(displayLabel)}</div>`;
-            }
+            const badgeHtml = `
+                <div class="zoom-badge ${badgeTypeClass}" title="${escapeHtml(displayLabel)}" style="position:relative; transform:translate(-50%,-50%); display:inline-flex; align-items:center; justify-content:center; gap:3px; white-space:nowrap; background:rgba(255,255,255,0.95); color:${textColor}; border:${borderWidth} solid ${borderColor}; border-radius:${radius}; padding:${padding}; font-size:${fontSize}; font-weight:bold; box-shadow:0 2px 5px rgba(0,0,0,0.25); pointer-events:${canTapBadge ? 'auto' : 'none'}; cursor:${canTapBadge ? 'pointer' : 'default'}; box-sizing:border-box;">
+                    <span class="zoom-badge-icon">${iconChar}</span>
+                    <span class="zoom-badge-text">${escapeHtml(cleanText)}</span>
+                </div>
+            `;
 
             const labelIcon = L.divIcon({
                 className: '',
