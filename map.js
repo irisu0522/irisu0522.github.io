@@ -1506,3 +1506,257 @@ map.on('click', function(e) {
         redrawTempMyLog();
     }
 });
+// ==========================================
+// 📐 作図の頂点・形編集機能（線・多角形・円 対応）
+// ==========================================
+
+const AccessGeomEdit = {
+    active: false,
+    targetRow: null,
+    shape: null,
+    points: [],
+    radius: 30,
+    color: '#0d9488',
+    editGroup: L.featureGroup().addTo(map),
+    shapeLayer: null
+};
+
+// 頂点編集モードを開始
+window.startAccessGeometryEdit = function(id) {
+    if (AccessDraw.active) cancelAccessDrawing();
+    if (MyLogDraw.active) cancelMyLogDrawing();
+
+    const target = (State.accessAreasData || []).find(r => String(r["ID"]).trim() === String(id).trim());
+    if (!target) return showMessage("対象の図形データが見つかりません。");
+
+    let coords;
+    try {
+        coords = (typeof target["座標"] === 'string') ? JSON.parse(target["座標"]) : target["座標"];
+    } catch (e) {
+        return showMessage("座標データの読み込みに失敗しました。");
+    }
+    if (!coords) return;
+
+    map.closePopup();
+
+    const cat = ACCESS_CATEGORIES[target["区分"]] || ACCESS_CATEGORIES.purple;
+    const rawMemo = String(target["メモ"] || "").trim();
+    const labelText = rawMemo ? rawMemo.split(/\r?\n/)[0].trim() : '';
+
+    AccessGeomEdit.active = true;
+    AccessGeomEdit.targetRow = target;
+    AccessGeomEdit.shape = target["図形"];
+    AccessGeomEdit.radius = Number(target["半径"]) || 30;
+    AccessGeomEdit.color = cat.isDistrict ? getDistrictColor(labelText) : cat.color;
+
+    // 座標をディープコピー
+    if (AccessGeomEdit.shape === 'circle') {
+        AccessGeomEdit.points = [[Number(coords[0]), Number(coords[1])]];
+    } else {
+        AccessGeomEdit.points = coords.map(pt => [Number(pt[0]), Number(pt[1])]);
+    }
+
+    renderAccessGeomEditBar();
+    redrawAccessGeomEditor();
+};
+
+// 下部ツールバーを表示
+function renderAccessGeomEditBar() {
+    let bar = document.getElementById('access-geom-edit-bar');
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'access-geom-edit-bar';
+        bar.style.cssText = 'display:none; position:fixed; bottom:15px; left:50%; transform:translateX(-50%); width:94%; max-width:420px; background:rgba(15,23,42,0.96); color:#fff; border-radius:12px; padding:12px; z-index:9998; box-shadow:0 4px 16px rgba(0,0,0,0.45); box-sizing:border-box;';
+        document.body.appendChild(bar);
+    }
+
+    const isCircle = (AccessGeomEdit.shape === 'circle');
+    const guideText = isCircle
+        ? '白い丸をドラッグで中心移動 ／ スライダーで広さを調整'
+        : '●ドラッグで移動 ／ ●タップで削除 ／ ＋タップで頂点追加';
+
+    const sliderHtml = isCircle
+        ? `<div style="margin:8px 0; display:flex; align-items:center; gap:8px; font-size:12px;">
+               <span>半径: <b id="geom-edit-radius-label">${AccessGeomEdit.radius}</b>m</span>
+               <input type="range" id="geom-edit-radius-slider" min="10" max="500" step="5" value="${AccessGeomEdit.radius}" oninput="updateGeomEditRadius(this.value)" style="flex:1;">
+           </div>`
+        : '';
+
+    bar.innerHTML = `
+        <div style="font-size:12px; font-weight:bold; color:#5eead4; text-align:center; margin-bottom:4px;">📐 形・頂点の編集中</div>
+        <div style="font-size:11px; color:#e2e8f0; text-align:center; margin-bottom:6px;">${guideText}</div>
+        ${sliderHtml}
+        <div style="display:flex; gap:8px; margin-top:6px;">
+            <button onclick="cancelAccessGeometryEdit()" style="flex:1; padding:10px; background:#64748b; color:#fff; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">✖ キャンセル</button>
+            <button id="geom-edit-save-btn" onclick="saveAccessGeometryEdit()" style="flex:1.4; padding:10px; background:#0d9488; color:#fff; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">✅ 形を保存</button>
+        </div>
+    `;
+    bar.style.display = 'block';
+}
+
+window.updateGeomEditRadius = function(val) {
+    AccessGeomEdit.radius = Number(val);
+    const lbl = document.getElementById('geom-edit-radius-label');
+    if (lbl) lbl.innerText = val;
+    if (AccessGeomEdit.shapeLayer && AccessGeomEdit.shape === 'circle') {
+        AccessGeomEdit.shapeLayer.setRadius(AccessGeomEdit.radius);
+    }
+};
+
+// 編集中の図形・頂点ハンドル・中点（＋）ハンドルを再描画
+function redrawAccessGeomEditor() {
+    AccessGeomEdit.editGroup.clearLayers();
+    const pts = AccessGeomEdit.points;
+    const shape = AccessGeomEdit.shape;
+    const color = AccessGeomEdit.color;
+
+    // 1. 図形本体の描画
+    if (shape === 'line' && pts.length >= 2) {
+        AccessGeomEdit.shapeLayer = L.polyline(pts, {
+            color: color, weight: 4, dashArray: '6, 4', opacity: 0.95
+        }).addTo(AccessGeomEdit.editGroup);
+    } else if (shape === 'polygon' && pts.length >= 3) {
+        AccessGeomEdit.shapeLayer = L.polygon(pts, {
+            color: color, weight: 3, dashArray: '6, 4', fillColor: color, fillOpacity: 0.25
+        }).addTo(AccessGeomEdit.editGroup);
+    } else if (shape === 'circle' && pts.length === 1) {
+        AccessGeomEdit.shapeLayer = L.circle(pts[0], {
+            radius: AccessGeomEdit.radius, color: color, weight: 3, dashArray: '6, 4', fillColor: color, fillOpacity: 0.25
+        }).addTo(AccessGeomEdit.editGroup);
+    }
+
+    // 2. 頂点ハンドル（ドラッグで移動・タップで削除）
+    pts.forEach((pt, idx) => {
+        const vertexIcon = L.divIcon({
+            className: '',
+            iconSize: [22, 22],
+            iconAnchor: [11, 11],
+            html: `<div style="width:20px; height:20px; background:#ffffff; border:3px solid ${color}; border-radius:50%; box-shadow:0 2px 5px rgba(0,0,0,0.4); box-sizing:border-box;"></div>`
+        });
+
+        const marker = L.marker(pt, {
+            icon: vertexIcon,
+            draggable: true,
+            zIndexOffset: 2000
+        }).addTo(AccessGeomEdit.editGroup);
+
+        let wasDragged = false;
+
+        marker.on('dragstart', function() {
+            wasDragged = true;
+        });
+
+        marker.on('drag', function(e) {
+            const pos = e.target.getLatLng();
+            AccessGeomEdit.points[idx] = [Number(pos.lat.toFixed(6)), Number(pos.lng.toFixed(6))];
+            if (AccessGeomEdit.shapeLayer) {
+                if (shape === 'circle') {
+                    AccessGeomEdit.shapeLayer.setLatLng(pos);
+                } else {
+                    AccessGeomEdit.shapeLayer.setLatLngs(AccessGeomEdit.points);
+                }
+            }
+        });
+
+        marker.on('dragend', function() {
+            // 中点（＋）の位置を最新化して再描画
+            setTimeout(() => { wasDragged = false; }, 100);
+            redrawAccessGeomEditor();
+        });
+
+        // 頂点タップで削除（線・多角形のみ）
+        if (shape !== 'circle') {
+            marker.on('click', function() {
+                if (wasDragged) return;
+                const minPts = (shape === 'polygon') ? 3 : 2;
+                if (AccessGeomEdit.points.length <= minPts) {
+                    return showMessage(`これ以上頂点を減らせません（最低${minPts}点必要です）。`);
+                }
+                if (window.confirm(`頂点 #${idx + 1} を削除しますか？`)) {
+                    AccessGeomEdit.points.splice(idx, 1);
+                    redrawAccessGeomEditor();
+                }
+            });
+        }
+    });
+
+    // 3. 辺の中点に「＋」ハンドルを配置（タップで頂点追加）
+    if (shape === 'line' || shape === 'polygon') {
+        const segCount = (shape === 'polygon') ? pts.length : pts.length - 1;
+        for (let i = 0; i < segCount; i++) {
+            const p1 = pts[i];
+            const p2 = pts[(i + 1) % pts.length];
+            const midPt = [
+                Number(((p1[0] + p2[0]) / 2).toFixed(6)),
+                Number(((p1[1] + p2[1]) / 2).toFixed(6))
+            ];
+
+            const plusIcon = L.divIcon({
+                className: '',
+                iconSize: [20, 20],
+                iconAnchor: [10, 10],
+                html: `<div style="width:18px; height:18px; background:rgba(255,255,255,0.85); color:${color}; border:2px dashed ${color}; border-radius:50%; font-size:13px; font-weight:bold; line-height:14px; text-align:center; box-shadow:0 1px 3px rgba(0,0,0,0.3); box-sizing:border-box;">+</div>`
+            });
+
+            const midMarker = L.marker(midPt, {
+                icon: plusIcon,
+                zIndexOffset: 1500
+            }).addTo(AccessGeomEdit.editGroup);
+
+            midMarker.on('click', function() {
+                AccessGeomEdit.points.splice(i + 1, 0, midPt);
+                redrawAccessGeomEditor();
+            });
+        }
+    }
+}
+
+window.cancelAccessGeometryEdit = function() {
+    AccessGeomEdit.active = false;
+    AccessGeomEdit.targetRow = null;
+    AccessGeomEdit.points = [];
+    AccessGeomEdit.editGroup.clearLayers();
+    AccessGeomEdit.shapeLayer = null;
+    const bar = document.getElementById('access-geom-edit-bar');
+    if (bar) bar.style.display = 'none';
+};
+
+window.saveAccessGeometryEdit = async function() {
+    const btn = document.getElementById('geom-edit-save-btn');
+    const row = AccessGeomEdit.targetRow;
+    if (!row) return;
+
+    btn.disabled = true;
+    btn.innerText = '保存中...';
+
+    try {
+        const coordsToSend = (AccessGeomEdit.shape === 'circle')
+            ? AccessGeomEdit.points[0]
+            : AccessGeomEdit.points;
+
+        const payload = {
+            action: 'update_access_area',
+            id: String(row["ID"]).trim(),
+            category: row["区分"],
+            memo: row["メモ"] || "",
+            author: row["登録者"] || "匿名",
+            coords: coordsToSend,
+            radius: (AccessGeomEdit.shape === 'circle') ? AccessGeomEdit.radius : ""
+        };
+
+        const res = await updateAccessAreaInGAS(payload);
+        if (res.success) {
+            cancelAccessGeometryEdit();
+            showMessage('✅ 図形の形・頂点を保存しました！');
+            if (typeof refreshMapData === 'function') refreshMapData();
+        } else {
+            showMessage('❌ 保存エラー: ' + (res.error || res.message || '不明なエラー'));
+        }
+    } catch (err) {
+        console.error(err);
+        showMessage('❌ 通信エラーが発生しました。電波状態を確認してください。');
+    } finally {
+        btn.disabled = false;
+        btn.innerText = '✅ 形を保存';
+    }
+};
