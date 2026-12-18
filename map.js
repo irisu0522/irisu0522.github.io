@@ -1775,32 +1775,56 @@ window.saveAccessGeometryEdit = async function() {
     }
 };
 // ==========================================
-// 🔍 ズーム連動：ズーム13以下は受援拠点を丸アイコンのみ表示
+// 🔍 ズーム連動：ズーム13以下は受援拠点・地区・通りを丸アイコンのみ表示
 // ==========================================
-(function initAidBaseZoomToggle() {
-    if (!document.getElementById('aidbase-zoom-style')) {
+(function initZoomLabelToggle() {
+    if (!document.getElementById('zoom-label-style')) {
         const style = document.createElement('style');
-        style.id = 'aidbase-zoom-style';
+        style.id = 'zoom-label-style';
         style.textContent = `
+            /* 拡大時（ズーム14以上）：地区・通りはアイコンを隠して文字だけスッキリ表示 */
+            .district-badge .zoom-badge-icon,
+            .street-badge .zoom-badge-icon {
+                display: none;
+            }
+
+            /* 広域時（ズーム13以下）：全バッジの文字を隠し、丸アイコン化 */
+            .map-zoom-compact .zoom-badge {
+                padding: 0 !important;
+                border-radius: 50% !important;
+                gap: 0 !important;
+            }
+            .map-zoom-compact .zoom-badge-text {
+                display: none !important;
+            }
+            .map-zoom-compact .zoom-badge-icon {
+                display: inline !important;
+            }
+
+            /* 広域時のサイズ（受援拠点を一番目立たせ、地区・通りを控えめに） */
             .map-zoom-compact .aidbase-badge {
                 width: 28px !important;
                 height: 28px !important;
-                padding: 0 !important;
-                border-radius: 50% !important;
                 font-size: 15px !important;
-                gap: 0 !important;
             }
-            .map-zoom-compact .aidbase-text {
-                display: none !important;
+            .map-zoom-compact .district-badge {
+                width: 24px !important;
+                height: 24px !important;
+                font-size: 13px !important;
+            }
+            .map-zoom-compact .street-badge {
+                width: 22px !important;
+                height: 22px !important;
+                font-size: 12px !important;
             }
         `;
         document.head.appendChild(style);
     }
 
-    function updateAidBaseLabelMode() {
+    function updateZoomLabelMode() {
         const container = map.getContainer();
         if (!container) return;
-        // ズーム13以下なら丸アイコンのみ、14以上で施設名を展開（切り替え基準は13を変更すれば調整可）
+        // ズーム13以下で丸アイコン化、14以上で文字展開（基準を変えたい場合は13を変更）
         if (map.getZoom() <= 13) {
             container.classList.add('map-zoom-compact');
         } else {
@@ -1808,6 +1832,6 @@ window.saveAccessGeometryEdit = async function() {
         }
     }
 
-    map.on('zoomend', updateAidBaseLabelMode);
-    updateAidBaseLabelMode();
+    map.on('zoomend', updateZoomLabelMode);
+    updateZoomLabelMode();
 })();
