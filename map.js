@@ -631,23 +631,40 @@ window.renderAccessAreas = function() {
             layer.bindPopup(popupHtml).addTo(targetGroup);
         }
 
-        // 通り名・地区エリア・受援拠点の白背景枠付きバッジ表示
+        // ★変更：通り名・地区エリア・受援拠点の白背景枠付きバッジ表示（受援拠点はズーム13以下で丸アイコン化）
         const baseFallback = isAidBase ? cat.label : (isDistrict ? '（地区名未入力）' : '');
-        let displayLabel = labelText || baseFallback;
-        if (isAidBase && labelText && cat.icon && !labelText.startsWith(cat.icon)) {
-            displayLabel = `${cat.icon} ${labelText}`;
-        }
+        const displayLabel = labelText || baseFallback;
 
         if (cat.showLabel && displayLabel && labelPos) {
             const canTapBadge = isAidBase || (isDistrict && isPhotoMode);
-            const badgeStyle = (isDistrict || isAidBase)
-                ? `position:relative; transform:translate(-50%,-50%); display:inline-block; white-space:nowrap; background:rgba(255,255,255,0.95); color:${drawColor}; border:2px solid ${drawColor}; border-radius:6px; padding:2px 8px; font-size:12px; font-weight:bold; box-shadow:0 2px 5px rgba(0,0,0,0.25); pointer-events:${canTapBadge ? 'auto' : 'none'}; cursor:${canTapBadge ? 'pointer' : 'default'};`
-                : `position:relative; transform:translate(-50%,-50%); display:inline-block; white-space:nowrap; background:rgba(255,255,255,0.92); color:#be185d; border:1.5px solid #ec4899; border-radius:4px; padding:1px 6px; font-size:11px; font-weight:bold; box-shadow:0 1px 4px rgba(0,0,0,0.25); pointer-events:none;`;
+            let badgeHtml = '';
+
+            if (isAidBase) {
+                // 受援拠点：アイコン部と文字部を分離（ズーム13以下で文字部だけ自動非表示）
+                const iconChar = cat.icon || '📍';
+                const cleanText = displayLabel.startsWith(iconChar)
+                    ? displayLabel.slice(iconChar.length).trim()
+                    : displayLabel;
+                const fullTitle = `${iconChar} ${cleanText}`;
+
+                badgeHtml = `
+                    <div class="aidbase-badge" title="${escapeHtml(fullTitle)}" style="position:relative; transform:translate(-50%,-50%); display:inline-flex; align-items:center; justify-content:center; gap:3px; white-space:nowrap; background:rgba(255,255,255,0.95); color:${drawColor}; border:2px solid ${drawColor}; border-radius:6px; padding:2px 8px; font-size:12px; font-weight:bold; box-shadow:0 2px 5px rgba(0,0,0,0.25); pointer-events:auto; cursor:pointer; box-sizing:border-box;">
+                        <span class="aidbase-icon">${iconChar}</span>
+                        <span class="aidbase-text">${escapeHtml(cleanText)}</span>
+                    </div>
+                `;
+            } else {
+                // 地区エリア・通り名：従来通り
+                const badgeStyle = isDistrict
+                    ? `position:relative; transform:translate(-50%,-50%); display:inline-block; white-space:nowrap; background:rgba(255,255,255,0.95); color:${drawColor}; border:2px solid ${drawColor}; border-radius:6px; padding:2px 8px; font-size:12px; font-weight:bold; box-shadow:0 2px 5px rgba(0,0,0,0.25); pointer-events:${canTapBadge ? 'auto' : 'none'}; cursor:${canTapBadge ? 'pointer' : 'default'};`
+                    : `position:relative; transform:translate(-50%,-50%); display:inline-block; white-space:nowrap; background:rgba(255,255,255,0.92); color:#be185d; border:1.5px solid #ec4899; border-radius:4px; padding:1px 6px; font-size:11px; font-weight:bold; box-shadow:0 1px 4px rgba(0,0,0,0.25); pointer-events:none;`;
+                badgeHtml = `<div style="${badgeStyle}">${escapeHtml(displayLabel)}</div>`;
+            }
 
             const labelIcon = L.divIcon({
                 className: '',
                 iconSize: [0, 0],
-                html: `<div style="${badgeStyle}">${escapeHtml(displayLabel)}</div>`
+                html: badgeHtml
             });
             const labelMarker = L.marker(labelPos, {
                 pane: 'accessPane',
@@ -1761,3 +1778,40 @@ window.saveAccessGeometryEdit = async function() {
         btn.innerText = '✅ 形を保存';
     }
 };
+// ==========================================
+// 🔍 ズーム連動：ズーム13以下は受援拠点を丸アイコンのみ表示
+// ==========================================
+(function initAidBaseZoomToggle() {
+    if (!document.getElementById('aidbase-zoom-style')) {
+        const style = document.createElement('style');
+        style.id = 'aidbase-zoom-style';
+        style.textContent = `
+            .map-zoom-compact .aidbase-badge {
+                width: 28px !important;
+                height: 28px !important;
+                padding: 0 !important;
+                border-radius: 50% !important;
+                font-size: 15px !important;
+                gap: 0 !important;
+            }
+            .map-zoom-compact .aidbase-text {
+                display: none !important;
+            }
+        `;
+        document.head.appendChild(style);
+    }
+
+    function updateAidBaseLabelMode() {
+        const container = map.getContainer();
+        if (!container) return;
+        // ズーム13以下なら丸アイコンのみ、14以上で施設名を展開（切り替え基準は13を変更すれば調整可）
+        if (map.getZoom() <= 13) {
+            container.classList.add('map-zoom-compact');
+        } else {
+            container.classList.remove('map-zoom-compact');
+        }
+    }
+
+    map.on('zoomend', updateAidBaseLabelMode);
+    updateAidBaseLabelMode();
+})();
