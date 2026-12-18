@@ -308,7 +308,6 @@ const ACCESS_CATEGORIES = {
     flood:      { label: '🌊 冠水箇所（注意）',         color: '#06b6d4', dashArray: '8, 6', placeholder: '例：大雨時にアンダーパス冠水・通行不可' },
     pink:       { label: '🩷 通り名・幹線道路',         color: '#ec4899', isHighlighter: true, showLabel: true, placeholder: '例：けやき大通り（1行目が地図にラベル表示されます）' },
     district:   { label: '🗺️ 地区エリア（自動色分け）', color: '#0f766e', isDistrict: true, showLabel: true, placeholder: '例：宮地区（1行目がバッジ表示＆自動で色分けされます）' },
-    // ★追加：緊急消防援助隊 受援拠点（6区分／不要なものは1行削除で調整可能）
     base_land:  { label: '⛺ 陸上隊進出拠点',           color: '#ea580c', icon: '⛺', isAidBase: true, showLabel: true, placeholder: '例：紀三井寺公園\n収容500台・進入:海南IC/R42・073-444-7565' },
     base_water: { label: '⚓ 水上小隊進出拠点',         color: '#0369a1', icon: '⚓', isAidBase: true, showLabel: true, placeholder: '例：和歌山本港（西浜第3岸壁）\n目標:南海フェリーターミナル' },
     base_camp:  { label: '🏕️ 宿営・宿泊場所',           color: '#0f766e', icon: '🏕️', isAidBase: true, showLabel: true, placeholder: '例：和歌山競輪場\nAP舗装・水道10・トイレ10・駐車50台' },
