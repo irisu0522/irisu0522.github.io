@@ -527,36 +527,53 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // ==========================================
-// 🚨 エマージェンシーモード制御（範囲・線・点 選択制 ＆ 頂点編集対応）
+// 🚨 エマージェンシーモード制御（範囲・線・点 選択制 ＆ 頂点編集対応・修正版）
 // ==========================================
 let isEmergencyMode = false;
 let emergencyLatLng = null;
 let emergencyMarkers = null;
 let emRecordsMap = {}; // ID→レコード参照用
 
-// ★統一：CONFIG.GAS_API_URL を使用（別GASで運用している場合のみ元のURLに書き換えてください）
+// CONFIG.GAS_API_URL を使用（別GASで運用している場合のみ元のURLに書き換えてください）
 const EM_API_URL = (typeof CONFIG !== 'undefined' && CONFIG.GAS_API_URL)
     ? CONFIG.GAS_API_URL
     : "https://script.google.com/macros/s/AKfycbxFSNIyJ9hFpbqSDWC8UPpsNdpe1k7E8nri7IZpE7HIXkv7VXmFpTB1J_-uUOkXlBVgcA/exec";
 
-// 新規作図ステート
+// 新規作図ステート（★修正：map読み込み前エラー防止のため初期値は null）
 const EmDraw = {
     active: false,
     shape: 'point', // 'polygon' | 'line' | 'point'
     points: [],
-    tempGroup: L.featureGroup().addTo(map)
+    tempGroup: null
 };
 
-// 頂点・位置編集ステート
+// 頂点・位置編集ステート（★修正：map読み込み前エラー防止のため初期値は null）
 const EmGeomEdit = {
     active: false,
     targetRecord: null,
     shape: 'point',
     points: [],
     color: '#ef4444',
-    editGroup: L.featureGroup().addTo(map),
+    editGroup: null,
     shapeLayer: null
 };
+
+// ★追加：map 準備後に1回だけレイヤーとクリックイベントを初期化するヘルパー
+let emMapClickBound = false;
+function ensureEmMapReady() {
+    if (typeof map === 'undefined') return;
+    if (!EmDraw.tempGroup) EmDraw.tempGroup = L.featureGroup().addTo(map);
+    if (!EmGeomEdit.editGroup) EmGeomEdit.editGroup = L.featureGroup().addTo(map);
+    if (!emMapClickBound) {
+        emMapClickBound = true;
+        map.on('click', function(e) {
+            if (!EmDraw.active) return;
+            const pt = [Number(e.latlng.lat.toFixed(6)), Number(e.latlng.lng.toFixed(6))];
+            EmDraw.points.push(pt);
+            redrawTempEmergencyShape();
+        });
+    }
+}
 
 function emEscapeHtml(str) {
     return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -594,7 +611,6 @@ function calcEmCenter(shape, points) {
         }
         return { lat: Number(points[0][0]), lng: Number(points[0][1]) };
     }
-    // polygon: バウンディングボックスの中心
     const b = L.latLngBounds(points).getCenter();
     return { lat: Number(b.lat.toFixed(6)), lng: Number(b.lng.toFixed(6)) };
 }
@@ -637,7 +653,6 @@ function loadEmergencyPins() {
                 try { coords = (typeof record.coords === 'string') ? JSON.parse(record.coords) : record.coords; } catch (e) {}
             }
 
-            // ポップアップHTML生成
             let popupHtml = `<div style="min-width:210px; font-size:13px;">`;
             popupHtml += `<div style="font-weight:bold; font-size:15px; color:${color}; border-bottom:2px solid ${color}; padding-bottom:4px; margin-bottom:6px;">🚨 ${emEscapeHtml(record.type)} <span style="font-size:12px;">(${emEscapeHtml(record.status)})</span></div>`;
             popupHtml += `<div style="max-height:120px; overflow-y:auto; font-size:12px; margin:6px 0; padding:6px; background:#f1f5f9; border-radius:5px; line-height:1.45;">${emEscapeHtml(record.timeline).replace(/\n/g, '<br>')}</div>`;
@@ -669,7 +684,6 @@ function loadEmergencyPins() {
                 </div>
             </div>`;
 
-            // 図形別の描画
             if (shape === 'polygon' && Array.isArray(coords) && coords.length >= 3) {
                 L.polygon(coords, {
                     color: color,
@@ -678,7 +692,6 @@ function loadEmergencyPins() {
                     fillOpacity: (record.status === "完了") ? 0.15 : 0.3
                 }).bindPopup(popupHtml).addTo(emergencyMarkers);
 
-                // 中心に災害種別バッジを配置
                 const badgeIcon = L.divIcon({
                     className: '',
                     iconSize: [0, 0],
@@ -687,11 +700,9 @@ function loadEmergencyPins() {
                 L.marker([record.lat, record.lng], { icon: badgeIcon, zIndexOffset: 1200 }).bindPopup(popupHtml).addTo(emergencyMarkers);
 
             } else if (shape === 'line' && Array.isArray(coords) && coords.length >= 2) {
-                // 見た目用の線
                 L.polyline(coords, {
                     color: color, weight: 5, opacity: 0.9, lineCap: 'round', interactive: false
                 }).addTo(emergencyMarkers);
-                // スマホ用タップ判定の透明太線
                 L.polyline(coords, {
                     color: color, weight: 24, opacity: 0.001
                 }).bindPopup(popupHtml).addTo(emergencyMarkers);
@@ -704,7 +715,6 @@ function loadEmergencyPins() {
                 L.marker([record.lat, record.lng], { icon: badgeIcon, zIndexOffset: 1200 }).bindPopup(popupHtml).addTo(emergencyMarkers);
 
             } else {
-                // 従来の点データ
                 L.circleMarker([record.lat, record.lng], {
                     radius: 12, color: 'white', weight: 2, fillColor: color, fillOpacity: 0.9
                 }).bindPopup(popupHtml).addTo(emergencyMarkers);
@@ -755,6 +765,7 @@ window.activateEmergencyMode = function() {
     document.getElementById('mode-overlay').style.display = 'none';
 
     if (!emergencyMarkers) emergencyMarkers = L.featureGroup().addTo(map);
+    ensureEmMapReady(); // ★修正：起動時に安全に初期化
 
     if (typeof markersGroup !== 'undefined' && map.hasLayer(markersGroup)) map.removeLayer(markersGroup);
     if (document.getElementById('search-panel')) document.getElementById('search-panel').style.display = 'none';
@@ -775,10 +786,13 @@ window.activateEmergencyMode = function() {
 };
 
 // --- 発災登録ボタン → 登録方法（範囲・線・点）の選択モーダルを開く ---
-document.getElementById('emergency-record-btn').onclick = function() {
-    if (EmGeomEdit.active) cancelEmergencyGeometryEdit();
-    openEmergencyShapeMenu();
-};
+const emRecordBtn = document.getElementById('emergency-record-btn');
+if (emRecordBtn) {
+    emRecordBtn.onclick = function() {
+        if (EmGeomEdit.active) cancelEmergencyGeometryEdit();
+        openEmergencyShapeMenu();
+    };
+}
 
 window.openEmergencyShapeMenu = function() {
     let modal = document.getElementById('em-shape-modal');
@@ -816,13 +830,13 @@ window.startEmergencyPointRecord = function() {
 
 // 範囲・線の作図を開始
 window.startEmergencyDrawing = function(shape) {
+    ensureEmMapReady();
     document.getElementById('em-shape-modal').style.display = 'none';
     EmDraw.active = true;
     EmDraw.shape = shape;
     EmDraw.points = [];
-    EmDraw.tempGroup.clearLayers();
+    if (EmDraw.tempGroup) EmDraw.tempGroup.clearLayers();
 
-    // 作図中は十字線と通常アクションパネルを一時退避
     const ch = document.getElementById('emergency-crosshair');
     if (ch) ch.style.display = 'none';
     const ap = document.getElementById('emergency-action-panel');
@@ -860,6 +874,7 @@ window.undoEmergencyPoint = function() {
 };
 
 function redrawTempEmergencyShape() {
+    if (!EmDraw.tempGroup) return;
     EmDraw.tempGroup.clearLayers();
     EmDraw.points.forEach(pt => {
         L.circleMarker(pt, { radius: 5, color: '#fff', weight: 2, fillColor: '#dc2626', fillOpacity: 1 }).addTo(EmDraw.tempGroup);
@@ -874,7 +889,7 @@ function redrawTempEmergencyShape() {
 window.cancelEmergencyDrawing = function() {
     EmDraw.active = false;
     EmDraw.points = [];
-    EmDraw.tempGroup.clearLayers();
+    if (EmDraw.tempGroup) EmDraw.tempGroup.clearLayers();
     const bar = document.getElementById('em-draw-bar');
     if (bar) bar.style.display = 'none';
     if (isEmergencyMode) {
@@ -900,18 +915,11 @@ window.finishEmergencyDrawing = function() {
     modal.style.display = 'flex';
 };
 
-// 地図タップで作図点を追加（エマージェンシー作図中のみ反応）
-map.on('click', function(e) {
-    if (!EmDraw.active) return;
-    const pt = [Number(e.latlng.lat.toFixed(6)), Number(e.latlng.lng.toFixed(6))];
-    EmDraw.points.push(pt);
-    redrawTempEmergencyShape();
-});
-
 // ==========================================
 // 📐 エマージェンシー事案の頂点・位置編集機能
 // ==========================================
 window.startEmergencyGeometryEdit = function(id) {
+    ensureEmMapReady();
     if (EmDraw.active) cancelEmergencyDrawing();
     const rec = emRecordsMap[String(id).trim()];
     if (!rec) return alert("対象の事案が見つかりません。");
@@ -971,6 +979,7 @@ function renderEmergencyGeomEditBar() {
 }
 
 function redrawEmergencyGeomEditor() {
+    if (!EmGeomEdit.editGroup) return;
     EmGeomEdit.editGroup.clearLayers();
     const pts = EmGeomEdit.points;
     const shape = EmGeomEdit.shape;
@@ -988,7 +997,6 @@ function redrawEmergencyGeomEditor() {
         EmGeomEdit.shapeLayer = null;
     }
 
-    // 頂点ハンドル
     pts.forEach((pt, idx) => {
         const icon = L.divIcon({
             className: '',
@@ -1025,7 +1033,6 @@ function redrawEmergencyGeomEditor() {
         }
     });
 
-    // 中点（＋）ハンドル
     if (shape === 'line' || shape === 'polygon') {
         const segCount = (shape === 'polygon') ? pts.length : pts.length - 1;
         for (let i = 0; i < segCount; i++) {
@@ -1054,7 +1061,7 @@ window.cancelEmergencyGeometryEdit = function() {
     EmGeomEdit.active = false;
     EmGeomEdit.targetRecord = null;
     EmGeomEdit.points = [];
-    EmGeomEdit.editGroup.clearLayers();
+    if (EmGeomEdit.editGroup) EmGeomEdit.editGroup.clearLayers();
     EmGeomEdit.shapeLayer = null;
     const bar = document.getElementById('em-geom-edit-bar');
     if (bar) bar.style.display = 'none';
@@ -1108,7 +1115,7 @@ window.saveEmergencyGeometryEdit = async function() {
     }
 };
 
-// --- 更新ボタン・モーダル送信・アーカイブ（既存機能を維持しつつ図形情報に対応） ---
+// --- 更新ボタン・モーダル送信・アーカイブ ---
 let refreshBtn = document.querySelector('button[onclick="refreshMapData()"]');
 if (refreshBtn) {
     refreshBtn.onclick = function(e) {
@@ -1142,73 +1149,79 @@ if (refreshBtn) {
     };
 }
 
-document.getElementById('em-cancel-btn').onclick = function() {
-    document.getElementById('emergency-modal').style.display = 'none';
-};
-
-document.getElementById('em-submit-btn').onclick = async function() {
-    let team = document.getElementById('em-team').value;
-    if (!team || team === "未定") {
-        alert("担当隊を選択または手入力してください。");
-        return;
-    }
-
-    let modal = document.getElementById('emergency-modal');
-    let fileInput = document.getElementById('em-photo');
-    let files = fileInput.files;
-    let btn = document.getElementById('em-submit-btn');
-
-    let payload = {
-        action: 'emergency_report',
-        id: modal.dataset.incidentId || "",
-        lat: emergencyLatLng.lat,
-        lng: emergencyLatLng.lng,
-        shape: modal.dataset.shape || "point",
-        coords: modal.dataset.coords || "",
-        type: document.getElementById('em-type').value,
-        team: team,
-        status: document.getElementById('em-status').value,
-        memo: document.getElementById('em-memo').value,
-        photosBase64: []
+const emCancelBtn = document.getElementById('em-cancel-btn');
+if (emCancelBtn) {
+    emCancelBtn.onclick = function() {
+        document.getElementById('emergency-modal').style.display = 'none';
     };
+}
 
-    btn.innerText = "圧縮中...";
-    btn.disabled = true;
-
-    if (files.length > 0) {
-        let promises = [];
-        for (let i = 0; i < files.length; i++) {
-            promises.push(new Promise((resolve) => {
-                let reader = new FileReader();
-                reader.onload = function(e) {
-                    let img = new Image();
-                    img.onload = function() {
-                        let canvas = document.createElement('canvas');
-                        let max_size = 1024;
-                        let width = img.width;
-                        let height = img.height;
-
-                        if (width > height) {
-                            if (width > max_size) { height = Math.round(height * max_size / width); width = max_size; }
-                        } else {
-                            if (height > max_size) { width = Math.round(width * max_size / height); height = max_size; }
-                        }
-
-                        canvas.width = width; canvas.height = height;
-                        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-                        resolve(canvas.toDataURL('image/jpeg', 0.7));
-                    };
-                    img.src = e.target.result;
-                };
-                reader.readAsDataURL(files[i]);
-            }));
+const emSubmitBtn = document.getElementById('em-submit-btn');
+if (emSubmitBtn) {
+    emSubmitBtn.onclick = async function() {
+        let team = document.getElementById('em-team').value;
+        if (!team || team === "未定") {
+            alert("担当隊を選択または手入力してください。");
+            return;
         }
-        payload.photosBase64 = await Promise.all(promises);
-    }
 
-    btn.innerText = "送信中...";
-    sendEmergencyData(payload, btn);
-};
+        let modal = document.getElementById('emergency-modal');
+        let fileInput = document.getElementById('em-photo');
+        let files = fileInput.files;
+        let btn = document.getElementById('em-submit-btn');
+
+        let payload = {
+            action: 'emergency_report',
+            id: modal.dataset.incidentId || "",
+            lat: emergencyLatLng.lat,
+            lng: emergencyLatLng.lng,
+            shape: modal.dataset.shape || "point",
+            coords: modal.dataset.coords || "",
+            type: document.getElementById('em-type').value,
+            team: team,
+            status: document.getElementById('em-status').value,
+            memo: document.getElementById('em-memo').value,
+            photosBase64: []
+        };
+
+        btn.innerText = "圧縮中...";
+        btn.disabled = true;
+
+        if (files.length > 0) {
+            let promises = [];
+            for (let i = 0; i < files.length; i++) {
+                promises.push(new Promise((resolve) => {
+                    let reader = new FileReader();
+                    reader.onload = function(e) {
+                        let img = new Image();
+                        img.onload = function() {
+                            let canvas = document.createElement('canvas');
+                            let max_size = 1024;
+                            let width = img.width;
+                            let height = img.height;
+
+                            if (width > height) {
+                                if (width > max_size) { height = Math.round(height * max_size / width); width = max_size; }
+                            } else {
+                                if (height > max_size) { width = Math.round(width * max_size / height); height = max_size; }
+                            }
+
+                            canvas.width = width; canvas.height = height;
+                            canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+                            resolve(canvas.toDataURL('image/jpeg', 0.7));
+                        };
+                        img.src = e.target.result;
+                    };
+                    reader.readAsDataURL(files[i]);
+                }));
+            }
+            payload.photosBase64 = await Promise.all(promises);
+        }
+
+        btn.innerText = "送信中...";
+        sendEmergencyData(payload, btn);
+    };
+}
 
 function sendEmergencyData(payload, btn) {
     fetch(`${EM_API_URL}?t=${Date.now()}`, {
@@ -1233,36 +1246,40 @@ function sendEmergencyData(payload, btn) {
     });
 }
 
-document.getElementById('emergency-archive-btn').onclick = function() {
-    let confirmText = prompt("【警告】すべての災害事案をアーカイブし、地図をリセットします。\nよろしければ「収束」と入力してください。");
-    if (confirmText !== "収束") return;
+const emArchiveBtn = document.getElementById('emergency-archive-btn');
+if (emArchiveBtn) {
+    emArchiveBtn.onclick = function() {
+        let confirmText = prompt("【警告】すべての災害事案をアーカイブし、地図をリセットします。\nよろしければ「収束」と入力してください。");
+        if (confirmText !== "収束") return;
 
-    let btn = this;
-    btn.innerText = "処理中...";
-    btn.disabled = true;
+        let btn = this;
+        btn.innerText = "処理中...";
+        btn.disabled = true;
 
-    fetch(`${EM_API_URL}?t=${Date.now()}`, {
-        method: 'POST',
-        redirect: "follow",
-        headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({ action: 'emergency_archive' })
-    })
-    .then(response => response.json())
-    .then(result => {
-        alert("すべての記録をアーカイブしました。");
-        if (emergencyMarkers) emergencyMarkers.clearLayers();
-        btn.innerText = "📁 災害収束（リセット）";
-        btn.disabled = false;
-    })
-    .catch(error => {
-        alert("通信エラーが発生しました。");
-        btn.innerText = "📁 災害収束（リセット）";
-        btn.disabled = false;
-    });
-};
+        fetch(`${EM_API_URL}?t=${Date.now()}`, {
+            method: 'POST',
+            redirect: "follow",
+            headers: { 'Content-Type': 'text/plain' },
+            body: JSON.stringify({ action: 'emergency_archive' })
+        })
+        .then(response => response.json())
+        .then(result => {
+            alert("すべての記録をアーカイブしました。");
+            if (emergencyMarkers) emergencyMarkers.clearLayers();
+            btn.innerText = "📁 災害収束（リセット）";
+            btn.disabled = false;
+        })
+        .catch(error => {
+            alert("通信エラーが発生しました。");
+            btn.innerText = "📁 災害収束（リセット）";
+            btn.disabled = false;
+        });
+    };
+}
+
 // --- 「トップへ」ボタンを押した際に記憶を完全にリセットする処理 ---
 document.addEventListener('click', function(e) {
-    let target = e.target.closest('a, button, div'); 
+    let target = e.target.closest('a, button, div');
     if (target && target.innerText && target.innerText.includes('トップへ')) {
         e.preventDefault();
         e.stopPropagation();
@@ -1274,7 +1291,7 @@ document.addEventListener('click', function(e) {
 window.submitTargetPhoto = function(targetName, safeId) {
     let fileInput = document.getElementById(`input-target-photo-${safeId}`);
     let btn = document.getElementById(`btn-target-${safeId}`);
-    
+
     if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
         return showMessage("📸 写真を選択してください。");
     }
@@ -1284,7 +1301,7 @@ window.submitTargetPhoto = function(targetName, safeId) {
 
     let file = fileInput.files[0];
     let reader = new FileReader();
-    
+
     reader.onload = function(e) {
         if (!e.target.result || !e.target.result.includes(',')) {
             showMessage("❌ 写真データの読み込みに失敗しました。");
@@ -1302,15 +1319,17 @@ window.submitTargetPhoto = function(targetName, safeId) {
             fileData: base64Data
         };
 
-        fetch(CONFIG.GAS_API_URL, {
+        fetch(`${CONFIG.GAS_API_URL}?t=${Date.now()}`, {
             method: 'POST',
+            redirect: 'follow',
+            headers: { 'Content-Type': 'text/plain' },
             body: JSON.stringify(payload)
         })
         .then(res => res.json())
         .then(res => {
             if (res.success || res.status === "Success") {
                 showMessage("✅ 目標物の写真を保存しました！");
-                refreshMapData(); 
+                refreshMapData();
             } else {
                 let errMsg = res.error || res.message || "原因不明のエラー";
                 showMessage("❌ エラー: " + errMsg);
