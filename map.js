@@ -22,6 +22,9 @@ let accessAreasGroup = L.featureGroup().addTo(map);
 // ★追加：地区エリア用の最背面レイヤー（進入可否や通り名より後ろに配置）
 map.createPane('districtPane');
 map.getPane('districtPane').style.zIndex = 320;
+// ★追加：受援拠点エリア用のレイヤー（地区エリアより上、進入可否より下に配置）
+map.createPane('basePane');
+map.getPane('basePane').style.zIndex = 350;
 
 // --- ★追加：マイログ用レイヤー（初期OFF・マイログモード時に自動ON） ---
 map.createPane('myLogPane');
@@ -298,14 +301,21 @@ function openImageModal(imgUrl) {
 // ==========================================
 
 const ACCESS_CATEGORIES = {
-    blue:     { label: '🔵 大型車両可能',           color: '#2563eb', placeholder: '例：見た目は狭いが大型進入可' },
-    green:    { label: '🟢 中型車両可能',           color: '#16a34a', placeholder: '例：中型ポンプ車まで進入可' },
-    yellow:   { label: '🟡 救急車ギリギリ',         color: '#f59e0b', placeholder: '例：幅員2.1m・夜間路駐注意' },
-    red:      { label: '🔴 車両進入不能',           color: '#dc2626', placeholder: '例：幅員1.5m・ホース延長のみ' },
-    flood:    { label: '🌊 冠水箇所（注意）',       color: '#06b6d4', dashArray: '8, 6', placeholder: '例：大雨時にアンダーパス冠水・通行不可' },
-    pink:     { label: '🩷 通り名・幹線道路',       color: '#ec4899', isHighlighter: true, showLabel: true, placeholder: '例：けやき大通り（1行目が地図にラベル表示されます）' },
-    district: { label: '🗺️ 地区エリア（自動色分け）', color: '#0f766e', isDistrict: true, showLabel: true, placeholder: '例：宮地区（1行目がバッジ表示＆自動で色分けされます）' }, // ★追加
-    purple:   { label: '🟣 その他（自由）',         color: '#9333ea', placeholder: '例：奥の空き地で転回可能' }
+    blue:       { label: '🔵 大型車両可能',             color: '#2563eb', placeholder: '例：見た目は狭いが大型進入可' },
+    green:      { label: '🟢 中型車両可能',             color: '#16a34a', placeholder: '例：中型ポンプ車まで進入可' },
+    yellow:     { label: '🟡 救急車ギリギリ',           color: '#f59e0b', placeholder: '例：幅員2.1m・夜間路駐注意' },
+    red:        { label: '🔴 車両進入不能',             color: '#dc2626', placeholder: '例：幅員1.5m・ホース延長のみ' },
+    flood:      { label: '🌊 冠水箇所（注意）',         color: '#06b6d4', dashArray: '8, 6', placeholder: '例：大雨時にアンダーパス冠水・通行不可' },
+    pink:       { label: '🩷 通り名・幹線道路',         color: '#ec4899', isHighlighter: true, showLabel: true, placeholder: '例：けやき大通り（1行目が地図にラベル表示されます）' },
+    district:   { label: '🗺️ 地区エリア（自動色分け）', color: '#0f766e', isDistrict: true, showLabel: true, placeholder: '例：宮地区（1行目がバッジ表示＆自動で色分けされます）' },
+    // ★追加：緊急消防援助隊 受援拠点（6区分／不要なものは1行削除で調整可能）
+    base_land:  { label: '⛺ 陸上隊進出拠点',           color: '#ea580c', icon: '⛺', isAidBase: true, showLabel: true, placeholder: '例：紀三井寺公園\n収容500台・進入:海南IC/R42・073-444-7565' },
+    base_water: { label: '⚓ 水上小隊進出拠点',         color: '#0369a1', icon: '⚓', isAidBase: true, showLabel: true, placeholder: '例：和歌山本港（西浜第3岸壁）\n目標:南海フェリーターミナル' },
+    base_camp:  { label: '🏕️ 宿営・宿泊場所',           color: '#0f766e', icon: '🏕️', isAidBase: true, showLabel: true, placeholder: '例：和歌山競輪場\nAP舗装・水道10・トイレ10・駐車50台' },
+    base_heli:  { label: '🚁 航空拠点・ヘリ場',         color: '#1e293b', icon: '🚁', isAidBase: true, showLabel: true, placeholder: '例：コスモパーク加太（FB）\n最大駐機9機・給油30,000L・照明有' },
+    base_fuel:  { label: '⛽ 燃料補給（陸・水）',       color: '#b45309', icon: '⛽', isAidBase: true, showLabel: true, placeholder: '例：セルフ和歌山インター\nガソリン144kl・軽油16kl・073-472-4223' },
+    base_hq:    { label: '🏛️ 調整・指揮本部',           color: '#9f1239', icon: '🏛️', isAidBase: true, showLabel: true, placeholder: '例：県調整本部（県庁南別館）\n連絡先:073-441-2262' },
+    purple:     { label: '🟣 その他（自由）',           color: '#9333ea', placeholder: '例：奥の空き地で転回可能' }
 };
 
 // ★追加：地区名から自動で8色のパレットを割り当てる関数
@@ -511,14 +521,17 @@ window.renderAccessAreas = function() {
         const rawMemo = String(row["メモ"] || "").trim();
         const labelText = rawMemo ? rawMemo.split(/\r?\n/)[0].trim() : '';
 
-        // ★変更：地区エリアの場合は地区名ごとに自動色分け・最背面・極薄塗りつぶし
+        // ★変更：地区エリア・受援拠点エリア・通り名・冠水破線を自動判別して描画設定
         const isDistrict = Boolean(cat.isDistrict);
-        const drawColor = isDistrict ? getDistrictColor(labelText) : cat.color;
-        const targetPane = isDistrict ? 'districtPane' : 'accessPane';
-        const lineWeight = isDistrict ? 2.5 : (cat.isHighlighter ? 6 : (cat.dashArray ? 4 : 3));
-        const lineOpacity = isDistrict ? 0.85 : (cat.isHighlighter ? 0.55 : (cat.dashArray ? 0.9 : 0.85));
-        const fillOpacity = isDistrict ? 0.12 : 0.25;
-        const dashOpt = cat.dashArray || null;
+        const isAidBase  = Boolean(cat.isAidBase);
+        const isAreaOnly = isDistrict || isAidBase; // 多角形/円本体の誤タップを防止する対象
+
+        const drawColor   = isDistrict ? getDistrictColor(labelText) : cat.color;
+        const targetPane  = isDistrict ? 'districtPane' : (isAidBase ? 'basePane' : 'accessPane');
+        const lineWeight  = isAreaOnly ? 2.5 : (cat.isHighlighter ? 6 : (cat.dashArray ? 4 : 3));
+        const lineOpacity = isAreaOnly ? 0.9 : (cat.isHighlighter ? 0.55 : (cat.dashArray ? 0.9 : 0.85));
+        const fillOpacity = isDistrict ? 0.12 : (isAidBase ? 0.18 : 0.25);
+        const dashOpt     = cat.dashArray || null;
 
         if (shape === 'line' && Array.isArray(coords) && coords.length >= 2) {
             // 見た目用の線（タップ判定はOFFにして透明太線に任せる）
@@ -533,13 +546,13 @@ window.renderAccessAreas = function() {
                 interactive: false
             }).addTo(accessAreasGroup);
 
-            // スマホ用タップ判定の透明な太線（地区エリアは誤タップ防止のためOFF）
+            // スマホ用タップ判定の透明な太線（地区エリア・受援拠点は誤タップ防止のためOFF）
             layer = L.polyline(coords, {
                 pane: targetPane,
                 color: drawColor,
                 weight: 24,
                 opacity: 0.001,
-                interactive: !isDistrict
+                interactive: !isAreaOnly
             });
         } else if (shape === 'circle' && Array.isArray(coords) && coords.length === 2) {
             const r = Number(row["半径"]) || 30;
@@ -552,7 +565,7 @@ window.renderAccessAreas = function() {
                 dashArray: dashOpt,
                 fillColor: drawColor,
                 fillOpacity: fillOpacity,
-                interactive: !isDistrict
+                interactive: !isAreaOnly
             });
         } else if (shape === 'polygon' && Array.isArray(coords) && coords.length >= 3) {
             layer = L.polygon(coords, {
@@ -563,96 +576,110 @@ window.renderAccessAreas = function() {
                 dashArray: dashOpt,
                 fillColor: drawColor,
                 fillOpacity: fillOpacity,
-                interactive: !isDistrict
+                interactive: !isAreaOnly
             });
         }
         if (!layer) return;
 
+        // ラベル・ナビ用の中心座標を算出
+        let labelPos = null;
+        if (shape === 'line' && Array.isArray(coords) && coords.length >= 2) {
+            let totalDist = 0;
+            const segDists = [];
+            for (let i = 1; i < coords.length; i++) {
+                const d = map.distance(coords[i - 1], coords[i]);
+                segDists.push(d);
+                totalDist += d;
+            }
+            const halfDist = totalDist / 2;
+            let acc = 0;
+            labelPos = coords[0];
+            for (let i = 0; i < segDists.length; i++) {
+                if (acc + segDists[i] >= halfDist && segDists[i] > 0) {
+                    const ratio = (halfDist - acc) / segDists[i];
+                    labelPos = [
+                        coords[i][0] + (coords[i + 1][0] - coords[i][0]) * ratio,
+                        coords[i][1] + (coords[i + 1][1] - coords[i][1]) * ratio
+                    ];
+                    break;
+                }
+                acc += segDists[i];
+            }
+        } else if (shape === 'circle') {
+            labelPos = coords;
+        } else if (shape === 'polygon') {
+            labelPos = layer.getBounds().getCenter();
+        }
+
         const memoHtml = rawMemo ? escapeHtml(rawMemo).replace(/\n/g, '<br>') : '（メモなし）';
         const isPhotoMode = (State.appMode === 'photo_only');
+
+        // ★追加：受援拠点は全モードで「Googleマップでナビ」ボタンを表示
+        let navBtnHtml = '';
+        if (isAidBase && labelPos) {
+            const navLat = Array.isArray(labelPos) ? labelPos[0] : labelPos.lat;
+            const navLng = Array.isArray(labelPos) ? labelPos[1] : labelPos.lng;
+            navBtnHtml = `<a href="https://www.google.com/maps/dir/?api=1&destination=${navLat},${navLng}" target="_blank" rel="noopener noreferrer" style="display:block; text-align:center; margin-top:8px; padding:9px; background:#059669; color:#fff; text-decoration:none; border-radius:6px; font-weight:bold; font-size:13px;">🚗 Googleマップでここへナビ</a>`;
+        }
+
         const actionBtnsHtml = isPhotoMode
-            ? `<div style="display:flex; gap:6px; margin-top:10px;">
+            ? `<div style="display:flex; gap:6px; margin-top:8px;">
                    <button onclick="openAccessEditModal('${escapeHtml(row["ID"])}')" style="flex:1; padding:8px; background:#2563eb; color:#fff; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">✏️ 色・メモを編集</button>
                    <button onclick="confirmDeleteAccessArea('${escapeHtml(row["ID"])}')" style="flex:0.8; padding:8px; background:#ef4444; color:#fff; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">🗑️ 削除</button>
                </div>`
             : '';
 
         const popupHtml = `
-            <div style="min-width:190px; font-size:13px;">
+            <div style="min-width:200px; font-size:13px;">
                 <div style="font-weight:bold; font-size:14px; color:${drawColor}; border-bottom:2px solid ${drawColor}; padding-bottom:4px; margin-bottom:6px;">
                     ${cat.label}
                 </div>
-                <div style="margin-bottom:6px; color:#1e293b; line-height:1.4;">${memoHtml}</div>
+                <div style="margin-bottom:6px; color:#1e293b; line-height:1.45;">${memoHtml}</div>
                 <div style="font-size:11px; color:#64748b;">
                     👤 登録者: ${escapeHtml(author)}<br>
                     📅 更新日: ${escapeHtml(row["更新日"] || "-")}
                 </div>
+                ${navBtnHtml}
                 ${actionBtnsHtml}
             </div>
         `;
 
-        // 地区エリア以外は図形本体にポップアップを紐付け、地区エリアは背面描画のみ
-        if (isDistrict) {
+        // 地区エリア・受援拠点は図形本体を背面描画のみとし、それ以外は本体にポップアップを紐付け
+        if (isAreaOnly) {
             layer.addTo(accessAreasGroup);
         } else {
             layer.bindPopup(popupHtml).addTo(accessAreasGroup);
         }
 
-        // ★変更：通り名（ピンク）・地区エリアの白背景枠付きバッジ表示
-        const displayLabel = labelText || (isDistrict ? '（地区名未入力）' : '');
-        if (cat.showLabel && displayLabel) {
-            let labelPos = null;
+        // ★変更：通り名・地区エリア・受援拠点の白背景枠付きバッジ表示
+        const baseFallback = isAidBase ? cat.label : (isDistrict ? '（地区名未入力）' : '');
+        let displayLabel = labelText || baseFallback;
+        // 受援拠点のバッジ先頭にアイコンを自動付与（メモ1行目に既にアイコンがなければ）
+        if (isAidBase && labelText && cat.icon && !labelText.startsWith(cat.icon)) {
+            displayLabel = `${cat.icon} ${labelText}`;
+        }
 
-            if (shape === 'line' && Array.isArray(coords) && coords.length >= 2) {
-                let totalDist = 0;
-                const segDists = [];
-                for (let i = 1; i < coords.length; i++) {
-                    const d = map.distance(coords[i - 1], coords[i]);
-                    segDists.push(d);
-                    totalDist += d;
-                }
-                const halfDist = totalDist / 2;
-                let acc = 0;
-                labelPos = coords[0];
-                for (let i = 0; i < segDists.length; i++) {
-                    if (acc + segDists[i] >= halfDist && segDists[i] > 0) {
-                        const ratio = (halfDist - acc) / segDists[i];
-                        labelPos = [
-                            coords[i][0] + (coords[i + 1][0] - coords[i][0]) * ratio,
-                            coords[i][1] + (coords[i + 1][1] - coords[i][1]) * ratio
-                        ];
-                        break;
-                    }
-                    acc += segDists[i];
-                }
-            } else if (shape === 'circle') {
-                labelPos = coords;
-            } else if (shape === 'polygon') {
-                labelPos = layer.getBounds().getCenter();
+        if (cat.showLabel && displayLabel && labelPos) {
+            // 受援拠点は全モードでバッジをタップ可能（詳細＆ナビ起動）、地区エリアはパトロールモード時のみ
+            const canTapBadge = isAidBase || (isDistrict && isPhotoMode);
+            const badgeStyle = (isDistrict || isAidBase)
+                ? `position:relative; transform:translate(-50%,-50%); display:inline-block; white-space:nowrap; background:rgba(255,255,255,0.95); color:${drawColor}; border:2px solid ${drawColor}; border-radius:6px; padding:2px 8px; font-size:12px; font-weight:bold; box-shadow:0 2px 5px rgba(0,0,0,0.25); pointer-events:${canTapBadge ? 'auto' : 'none'}; cursor:${canTapBadge ? 'pointer' : 'default'};`
+                : `position:relative; transform:translate(-50%,-50%); display:inline-block; white-space:nowrap; background:rgba(255,255,255,0.92); color:#be185d; border:1.5px solid #ec4899; border-radius:4px; padding:1px 6px; font-size:11px; font-weight:bold; box-shadow:0 1px 4px rgba(0,0,0,0.25); pointer-events:none;`;
+
+            const labelIcon = L.divIcon({
+                className: '',
+                iconSize: [0, 0],
+                html: `<div style="${badgeStyle}">${escapeHtml(displayLabel)}</div>`
+            });
+            const labelMarker = L.marker(labelPos, {
+                pane: 'accessPane',
+                icon: labelIcon,
+                interactive: canTapBadge
+            });
+            if (canTapBadge) {
+                labelMarker.bindPopup(popupHtml);
             }
-
-            if (labelPos) {
-                // 地区エリアはパトロールモード時のみバッジをタップ可能にして編集・削除に対応
-                const canTapBadge = isDistrict && isPhotoMode;
-                const badgeStyle = isDistrict
-                    ? `position:relative; transform:translate(-50%,-50%); display:inline-block; white-space:nowrap; background:rgba(255,255,255,0.94); color:${drawColor}; border:2px solid ${drawColor}; border-radius:6px; padding:2px 8px; font-size:12px; font-weight:bold; box-shadow:0 2px 5px rgba(0,0,0,0.22); pointer-events:${canTapBadge ? 'auto' : 'none'}; cursor:${canTapBadge ? 'pointer' : 'default'};`
-                    : `position:relative; transform:translate(-50%,-50%); display:inline-block; white-space:nowrap; background:rgba(255,255,255,0.92); color:#be185d; border:1.5px solid #ec4899; border-radius:4px; padding:1px 6px; font-size:11px; font-weight:bold; box-shadow:0 1px 4px rgba(0,0,0,0.25); pointer-events:none;`;
-
-                const labelIcon = L.divIcon({
-                    className: '',
-                    iconSize: [0, 0],
-                    html: `<div style="${badgeStyle}">${escapeHtml(displayLabel)}</div>`
-                });
-                const labelMarker = L.marker(labelPos, {
-                    pane: 'accessPane',
-                    icon: labelIcon,
-                    interactive: canTapBadge
-                });
-                if (canTapBadge) {
-                    labelMarker.bindPopup(popupHtml);
-                }
-                labelMarker.addTo(accessAreasGroup);
-            }
+            labelMarker.addTo(accessAreasGroup);
         }
     });
 };
