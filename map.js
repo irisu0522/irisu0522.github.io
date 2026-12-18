@@ -602,10 +602,11 @@ window.renderAccessAreas = function() {
             navBtnHtml = `<a href="https://www.google.com/maps/dir/?api=1&destination=${navLat},${navLng}" target="_blank" rel="noopener noreferrer" style="display:block; text-align:center; margin-top:8px; padding:9px; background:#059669; color:#fff; text-decoration:none; border-radius:6px; font-weight:bold; font-size:13px;">🚗 Googleマップでここへナビ</a>`;
         }
 
-        const actionBtnsHtml = isPhotoMode
-            ? `<div style="display:flex; gap:6px; margin-top:8px;">
-                   <button onclick="openAccessEditModal('${escapeHtml(row["ID"])}')" style="flex:1; padding:8px; background:#2563eb; color:#fff; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">✏️ 色・メモを編集</button>
-                   <button onclick="confirmDeleteAccessArea('${escapeHtml(row["ID"])}')" style="flex:0.8; padding:8px; background:#ef4444; color:#fff; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">🗑️ 削除</button>
+       const actionBtnsHtml = isPhotoMode
+            ? `<div style="display:flex; gap:5px; margin-top:8px;">
+                   <button onclick="openAccessEditModal('${escapeHtml(row["ID"])}')" style="flex:1; padding:8px 4px; background:#2563eb; color:#fff; border:none; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">✏️ 情報</button>
+                   <button onclick="startAccessGeometryEdit('${escapeHtml(row["ID"])}')" style="flex:1; padding:8px 4px; background:#0d9488; color:#fff; border:none; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">📐 形</button>
+                   <button onclick="confirmDeleteAccessArea('${escapeHtml(row["ID"])}')" style="flex:0.8; padding:8px 4px; background:#ef4444; color:#fff; border:none; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">🗑️ 削除</button>
                </div>`
             : '';
 
