@@ -1,69 +1,153 @@
 // ==========================================
-// api.js : GASとの通信・データ連携を専門に扱うファイル
+// api.js : GASとの通信・データ連携を専門に扱うファイル（段階認証・お知らせ設定対応）
 // ==========================================
 
 const CONFIG = {
-    // 🌟 最新のGASデプロイURL
-    GAS_API_URL: "https://script.google.com/macros/s/AKfycbx7n5ba8e5BVam3wAgE4GdHZlGKBJQilyNUJ9E8r2mRpgJQEcroxumJIhcxmWLV89k6Tg/exec",
-    EDIT_MODE_PIN: "1190"
+    // 最新のGASデプロイURL
+    GAS_API_URL: "https://script.google.com/macros/s/AKfycbx7n5ba8e5BVam3wAgE4GdHZlGKBJQilyNUJ9E8r2mRpgJQEcroxumJIhcxmWLV89k6Tg/exec"
 };
 
-// GAS特有のキャッシュ(古いデータ)読み込みを回避するURLジェネレーター
+const AUTH_STORAGE_KEY = "suiri_portal_auth_code_v1";
+
+// 保存済みアクセスコードの取得
+window.getAuthCode = function() {
+    if (typeof State !== 'undefined' && State.authCode) return State.authCode;
+    try { return localStorage.getItem(AUTH_STORAGE_KEY) || ""; } catch (e) { return ""; }
+};
+
+// 認証エラー（期限切れ・無効化）時の共通ハンドラ
+window.handleAuthFailure = function(msg) {
+    try { localStorage.removeItem(AUTH_STORAGE_KEY); } catch (e) {}
+    if (typeof State !== 'undefined') {
+        State.authCode = "";
+        State.authRole = "";
+    }
+    if (typeof showAuthOverlay === 'function') {
+        showAuthOverlay(msg || "アクセスコードが無効か、有効期限が切れました。再度入力してください。");
+    } else {
+        alert(msg || "認証エラーが発生しました。再読み込みしてください。");
+        location.reload();
+    }
+};
+
+// ★追加：起動時のポータル設定（認証ON/OFF・お知らせID/本文）を取得
+window.fetchPortalConfig = async function() {
+    const url = `${CONFIG.GAS_API_URL}?action=get_portal_config&t=${Date.now()}`;
+    const res = await fetch(url, { method: 'GET', redirect: 'follow', headers: { 'Accept': 'application/json' } });
+    if (!res.ok) throw new Error(`通信エラー (${res.status})`);
+    return await res.json();
+};
+
+// GASへアクセスコードを照合
+window.verifyAuthCodeWithGAS = async function(code) {
+    const url = `${CONFIG.GAS_API_URL}?action=check_auth&code=${encodeURIComponent(code)}&t=${Date.now()}`;
+    const res = await fetch(url, { method: 'GET', redirect: 'follow', headers: { 'Accept': 'application/json' } });
+    if (!res.ok) throw new Error(`通信エラー (${res.status})`);
+    return await res.json();
+};
+
+// キャッシュ回避＋認証コード自動付与URLジェネレーター
 function getFetchUrl(baseAction) {
-    return `${CONFIG.GAS_API_URL}?action=${baseAction}&t=${Date.now()}`;
+    const code = getAuthCode();
+    const codeParam = code ? `&code=${encodeURIComponent(code)}` : "";
+    return `${CONFIG.GAS_API_URL}?action=${baseAction}${codeParam}&t=${Date.now()}`;
 }
+
+// 共通POSTヘルパー（authCode自動付与・JSONパース安全化・認証エラー検知付き）
+window.postToGAS = async function(payload) {
+    const bodyWithAuth = Object.assign({}, payload, { authCode: getAuthCode() });
+    const res = await fetch(`${CONFIG.GAS_API_URL}?t=${Date.now()}`, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify(bodyWithAuth)
+    });
+    const text = await res.text();
+    let data;
+    try {
+        data = JSON.parse(text);
+    } catch (e) {
+        return { success: false, status: "Error", error: "応答の解析に失敗しました。", message: "GASのURLが古い可能性があります。" };
+    }
+    if (data && data.authError) {
+        handleAuthFailure(data.message || data.error);
+    }
+    return data;
+};
 
 // 起動時のデータ一括読み込み処理
 async function loadData() {
     try {
         if (!CONFIG.GAS_API_URL || !CONFIG.GAS_API_URL.startsWith("http")) throw new Error("GASのURLが設定されていません。");
-        // GASのリダイレクト仕様に対応するため redirect: 'follow' を必須設定
-        const response = await fetch(getFetchUrl("get_data"), { method: 'GET', redirect: 'follow', headers: { 'Accept': 'application/json' } }); 
+        const response = await fetch(getFetchUrl("get_data"), { method: 'GET', redirect: 'follow', headers: { 'Accept': 'application/json' } });
         if (!response.ok) throw new Error(`通信エラー (${response.status})`);
 
-        const textData = await response.text(); 
-        let result = JSON.parse(textData);
-        
-        // グローバル変数(State)にデータを格納
-        State.allData = result.data || []; 
-        State.targetsData = result.targets || []; 
-        State.areaMapping = result.mapping || {};   
-        State.currentFilteredData = [...State.allData]; 
+        const textData = await response.text();
+        const result = JSON.parse(textData);
+
+        if (result && result.authError) {
+            handleAuthFailure(result.message);
+            return;
+        }
+
+        // ★追加：最新ポータル設定を反映（再表示ボタンの更新）
+        if (result.portalConfig && typeof applyPortalConfig === 'function') {
+            applyPortalConfig(result.portalConfig);
+        }
+
+        State.allData = result.data || [];
+        State.targetsData = result.targets || [];
+        State.areaMapping = result.mapping || {};
+        State.currentFilteredData = [...State.allData];
         State.currentTargetFilteredData = [...State.targetsData];
-        // ★追加：進入可否エリアのデータを格納して描画
+
         State.accessAreasData = result.accessAreas || [];
         if (typeof updateAccessAuthorFilter === 'function') updateAccessAuthorFilter();
         if (typeof renderAccessAreas === 'function') renderAccessAreas();
-        // ★追加：マイログのデータを格納して描画
+
         State.myLogsData = result.myLogs || [];
         if (typeof updateMyLogAuthorFilter === 'function') updateMyLogAuthorFilter();
         if (typeof renderMyLogs === 'function') renderMyLogs();
-        // 画面のUI更新
+
         document.getElementById('view-count-badge').innerText = `👁️ 閲覧数: ${result.viewCount || 0}`;
         document.getElementById('data-update-date').innerText = `📅 データ最終更新日: ${result.updateDate || "未設定"}`;
-        
-        // 検索用ドロップダウンの構築
-        let areas = [...new Set(State.allData.map(row => row["地区"]).filter(a => a))].sort(); 
+
+        const areas = [...new Set(State.allData.map(row => row["地区"]).filter(a => a))].sort();
         setupAreaDropdowns(areas);
 
-        let jurisdictions = [...new Set(State.targetsData.map(t => t["管轄署"]).filter(Boolean))].sort();
-        let testJSelect = document.getElementById('test-jurisdiction-select'); let searchJSelect = document.getElementById('filter-target-jurisdiction');
-        jurisdictions.forEach(j => { testJSelect.appendChild(new Option(j, j)); searchJSelect.appendChild(new Option(j, j)); });
-
-        let targetTypes = [...new Set(State.targetsData.map(t => t["種別"]).filter(Boolean))].sort();
-        let testTSelect = document.getElementById('test-target-type-select'); let searchTSelect = document.getElementById('filter-target-type');
-        targetTypes.forEach(t => { testTSelect.appendChild(new Option(t, t)); searchTSelect.appendChild(new Option(t, t)); });
-
-        // もしローディング中にモード選択が予約されていれば、そのモードに入る
-        if (State.pendingMode) { 
-            document.getElementById('loading').style.display = 'none'; 
-            enterApp(State.pendingMode); 
+        const jurisdictions = [...new Set(State.targetsData.map(t => t["管轄署"]).filter(Boolean))].sort();
+        const testJSelect = document.getElementById('test-jurisdiction-select');
+        const searchJSelect = document.getElementById('filter-target-jurisdiction');
+        if (testJSelect && testJSelect.options.length <= 1) {
+            jurisdictions.forEach(j => { testJSelect.appendChild(new Option(j, j)); searchJSelect.appendChild(new Option(j, j)); });
         }
-    } catch (error) { 
-        console.error(error); 
+
+        const targetTypes = [...new Set(State.targetsData.map(t => t["種別"]).filter(Boolean))].sort();
+        const testTSelect = document.getElementById('test-target-type-select');
+        const searchTSelect = document.getElementById('filter-target-type');
+        if (testTSelect && testTSelect.options.length <= 1) {
+            targetTypes.forEach(t => { testTSelect.appendChild(new Option(t, t)); searchTSelect.appendChild(new Option(t, t)); });
+        }
+
+        const loadingEl = document.getElementById('loading');
+        if (loadingEl) loadingEl.style.display = 'none';
+
+        // 受援ゲスト（guest）ならTOP画面を飛ばしてエマージェンシーモードへ直行
+        if (State.authRole === 'guest') {
+            if (!isEmergencyMode && typeof activateEmergencyMode === 'function') {
+                activateEmergencyMode();
+            }
+            return;
+        }
+
+        if (State.pendingMode) {
+            enterApp(State.pendingMode);
+        }
+    } catch (error) {
+        console.error(error);
         document.getElementById('data-update-date').innerText = "📅 データの取得に失敗しました";
-        showMessage(`データの読み込みに失敗しました。\n\n【詳細】\n${error.message}`); 
-        document.getElementById('loading').innerText = "❌ 読み込みエラー"; 
+        showMessage(`データの読み込みに失敗しました。\n\n【詳細】\n${error.message}`);
+        document.getElementById('loading').innerText = "❌ 読み込みエラー";
     }
 }
 
@@ -73,91 +157,81 @@ window.submitReport = async function(id) {
         return;
     }
 
-    let btn = document.getElementById("btn-" + id);
-    let resultVal = document.getElementById("input-result-" + id).value; 
-    let errorVal = document.getElementById("input-error-" + id).value;
-    let paintVal = document.getElementById("input-paint-" + id).value; 
-    let commentVal = document.getElementById("input-comment-" + id).value;
-    
-    let farFile = document.getElementById("input-far-" + id).files[0];
-    let nearFile = document.getElementById("input-near-" + id).files[0];
-    
-    btn.disabled = true; 
+    const btn = document.getElementById("btn-" + id);
+    const resultVal = document.getElementById("input-result-" + id).value;
+    const errorVal = document.getElementById("input-error-" + id).value;
+    const paintVal = document.getElementById("input-paint-" + id).value;
+    const commentVal = document.getElementById("input-comment-" + id).value;
+
+    const farFile = document.getElementById("input-far-" + id).files[0];
+    const nearFile = document.getElementById("input-near-" + id).files[0];
+
+    btn.disabled = true;
     btn.innerText = "送信中... (写真がある場合は数秒かかります)";
     btn.style.backgroundColor = "#f59e0b";
-    
+
     try {
-        // ① 写真データの送信
         if (farFile || nearFile) {
-            let farBase64 = farFile ? await resizeImageBase64(farFile) : null;
-            let nearBase64 = nearFile ? await resizeImageBase64(nearFile) : null;
-            
-            let photoPayload = {
+            const farBase64 = farFile ? await resizeImageBase64(farFile) : null;
+            const nearBase64 = nearFile ? await resizeImageBase64(nearFile) : null;
+
+            const postData = await postToGAS({
                 action: "upload_photos",
                 id: id,
                 farImage: farBase64,
                 nearImage: nearBase64
-            };
-            
-            let postRes = await fetch(CONFIG.GAS_API_URL, {
-                method: 'POST',
-                redirect: 'follow',
-                headers: { 'Content-Type': 'text/plain' },
-                body: JSON.stringify(photoPayload)
             });
-
-            // ▼ ここが隠れていたエラーをあぶり出す新しいコードです！
-            let responseText = await postRes.text();
-            try {
-                let postData = JSON.parse(responseText);
-                if (postData.status === "Error") {
-                    alert("【GASエラー】\n" + postData.message);
-                    btn.disabled = false; btn.innerText = "スプレッドシートへ送信";
-                    return; // 写真が失敗したらここで処理をストップ
-                }
-            } catch (parseError) {
-                alert("【通信エラー】GASのURLが古い可能性があります。\n受信データ: " + responseText.substring(0, 50));
+            if (postData.status === "Error" || postData.authError) {
+                alert("【GASエラー】\n" + postData.message);
                 btn.disabled = false; btn.innerText = "スプレッドシートへ送信";
                 return;
             }
         }
 
-        // ② 文字データの送信
-        let requestUrl = `${CONFIG.GAS_API_URL}?action=update&id=${encodeURIComponent(id)}&result=${encodeURIComponent(resultVal)}&error=${encodeURIComponent(errorVal)}&paint=${encodeURIComponent(paintVal)}&comment=${encodeURIComponent(commentVal)}&t=${Date.now()}`;
-        
-        let res = await (await fetch(requestUrl)).json();
-        
+        const code = getAuthCode();
+        const codeParam = code ? `&code=${encodeURIComponent(code)}` : "";
+        const requestUrl = `${CONFIG.GAS_API_URL}?action=update${codeParam}&id=${encodeURIComponent(id)}&result=${encodeURIComponent(resultVal)}&error=${encodeURIComponent(errorVal)}&paint=${encodeURIComponent(paintVal)}&comment=${encodeURIComponent(commentVal)}&t=${Date.now()}`;
+        const res = await (await fetch(requestUrl, { redirect: 'follow' })).json();
+
+        if (res.authError) {
+            handleAuthFailure(res.message);
+            return;
+        }
         if (res.status === "Success") {
-            btn.innerText = "送信完了！"; 
+            btn.innerText = "送信完了！";
             btn.style.backgroundColor = "#28a745";
             setTimeout(() => { map.closePopup(); execSearch(true); }, 1500);
-        } else { 
-            alert("【文字データ送信エラー】\n" + res.message); 
-            btn.disabled = false; btn.innerText = "送信失敗（再試行）"; 
+        } else {
+            alert("【文字データ送信エラー】\n" + res.message);
+            btn.disabled = false; btn.innerText = "送信失敗（再試行）";
         }
-    } catch (err) { 
-        alert("送信に失敗しました。\n詳細: " + err.message); 
-        btn.disabled = false; btn.innerText = "スプレッドシートへ送信"; 
+    } catch (err) {
+        alert("送信に失敗しました。\n詳細: " + err.message);
+        btn.disabled = false; btn.innerText = "スプレッドシートへ送信";
     }
 };
+
 // 不具合・要望の送信処理
 window.submitReportForm = async function() {
-    let typeVal = document.getElementById("report-type").value;
-    let contentVal = document.getElementById("report-content").value.trim();
-    
+    const typeVal = document.getElementById("report-type").value;
+    const contentVal = document.getElementById("report-content").value.trim();
+
     if (!contentVal) {
         showMessage("内容を入力してください。");
         return;
     }
-    
-    let btn = document.getElementById("submit-report-btn");
+
+    const btn = document.getElementById("submit-report-btn");
     btn.disabled = true;
     btn.innerText = "送信中...";
-    
-    let requestUrl = `${CONFIG.GAS_API_URL}?action=report&type=${encodeURIComponent(typeVal)}&content=${encodeURIComponent(contentVal)}&t=${Date.now()}`;
-    
+
+    const code = getAuthCode();
+    const codeParam = code ? `&code=${encodeURIComponent(code)}` : "";
+    const requestUrl = `${CONFIG.GAS_API_URL}?action=report${codeParam}&type=${encodeURIComponent(typeVal)}&content=${encodeURIComponent(contentVal)}&t=${Date.now()}`;
+
     try {
-        let res = await (await fetch(requestUrl, { redirect: 'follow' })).json();
+        const res = await (await fetch(requestUrl, { redirect: 'follow' })).json();
+        if (res.authError) { handleAuthFailure(res.message); return; }
         if (res.status === "Success") {
             showMessage("報告を送信しました。ご協力ありがとうございます！");
             document.getElementById("report-content").value = "";
@@ -172,7 +246,8 @@ window.submitReportForm = async function() {
         btn.innerText = "送信する";
     }
 };
-// 画像を自動で圧縮する関数（長辺800px・画質70%にリサイズ）
+
+// 画像圧縮（長辺800px・画質70%）
 async function resizeImageBase64(file) {
     return new Promise((resolve) => {
         if (!file) { resolve(null); return; }
@@ -182,9 +257,8 @@ async function resizeImageBase64(file) {
             img.onload = function() {
                 const canvas = document.createElement('canvas');
                 const ctx = canvas.getContext('2d');
-                const MAX_SIZE = 800; // スマホで十分綺麗に見えるサイズ
+                const MAX_SIZE = 800;
                 let width = img.width, height = img.height;
-                
                 if (width > height) {
                     if (width > MAX_SIZE) { height *= MAX_SIZE / width; width = MAX_SIZE; }
                 } else {
@@ -192,71 +266,18 @@ async function resizeImageBase64(file) {
                 }
                 canvas.width = width; canvas.height = height;
                 ctx.drawImage(img, 0, 0, width, height);
-                resolve(canvas.toDataURL('image/jpeg', 0.7)); 
-            }
+                resolve(canvas.toDataURL('image/jpeg', 0.7));
+            };
             img.src = e.target.result;
-        }
+        };
         reader.readAsDataURL(file);
     });
 }
-// --- ★追加：進入可否エリアの保存通信 ---
-window.saveAccessAreaToGAS = async function(payload) {
-    const res = await fetch(`${CONFIG.GAS_API_URL}?t=${Date.now()}`, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify(payload)
-    });
-    return await res.json();
-};
 
-// --- ★追加：進入可否エリアの削除通信 ---
-window.deleteAccessAreaFromGAS = async function(id) {
-    const res = await fetch(`${CONFIG.GAS_API_URL}?t=${Date.now()}`, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({ action: 'delete_access_area', id: id })
-    });
-    return await res.json();
-};
-// --- ★追加：進入可否エリアの編集通信 ---
-window.updateAccessAreaInGAS = async function(payload) {
-    const res = await fetch(`${CONFIG.GAS_API_URL}?t=${Date.now()}`, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify(payload)
-    });
-    return await res.json();
-};
-// --- ★追加：マイログの保存・編集・削除通信 ---
-window.saveMyLogToGAS = async function(payload) {
-    const res = await fetch(`${CONFIG.GAS_API_URL}?t=${Date.now()}`, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify(payload)
-    });
-    return await res.json();
-};
-
-window.updateMyLogInGAS = async function(payload) {
-    const res = await fetch(`${CONFIG.GAS_API_URL}?t=${Date.now()}`, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify(payload)
-    });
-    return await res.json();
-};
-
-window.deleteMyLogFromGAS = async function(id) {
-    const res = await fetch(`${CONFIG.GAS_API_URL}?t=${Date.now()}`, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({ action: 'delete_my_log', id: id })
-    });
-    return await res.json();
-};
+// --- 進入可否・マイログ通信（すべて認証コード自動付与） ---
+window.saveAccessAreaToGAS     = (payload) => postToGAS(payload);
+window.deleteAccessAreaFromGAS = (id)      => postToGAS({ action: 'delete_access_area', id: id });
+window.updateAccessAreaInGAS   = (payload) => postToGAS(payload);
+window.saveMyLogToGAS          = (payload) => postToGAS(payload);
+window.updateMyLogInGAS        = (payload) => postToGAS(payload);
+window.deleteMyLogFromGAS      = (id)      => postToGAS({ action: 'delete_my_log', id: id });
