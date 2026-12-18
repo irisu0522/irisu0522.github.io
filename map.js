@@ -1,5 +1,5 @@
 // ==========================================
-// map.js : Leaflet地図の制御・描画を専門に扱うファイル（マイログ対応・完全版）
+// map.js : Leaflet地図の制御・描画を専門に扱うファイル（受援拠点・マイログ対応 リファクタリング版）
 // ==========================================
 
 // --- 地図タイルの設定 ---
@@ -12,33 +12,46 @@ const gsiPale = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{
 const map = L.map('map', { center: [34.2305, 135.1705], zoom: 14, layers: [googleRoad] });
 
 // --- クラスターグループの設定 ---
-let markersGroup = L.markerClusterGroup({ disableClusteringAtZoom: 16, maxClusterRadius: 50 }); 
+let markersGroup = L.markerClusterGroup({ disableClusteringAtZoom: 16, maxClusterRadius: 50 });
 let targetMarkersGroup = L.markerClusterGroup({ disableClusteringAtZoom: 16, maxClusterRadius: 60 });
 
-// --- 進入可否エリア用レイヤー（水利ピンより背面に配置） ---
-map.createPane('accessPane');
-map.getPane('accessPane').style.zIndex = 350;
-let accessAreasGroup = L.featureGroup().addTo(map);
-// ★追加：地区エリア用の最背面レイヤー（進入可否や通り名より後ろに配置）
+// --- レイヤー階層（zIndex）の整理：下から 地区(320) → 受援拠点(335) → 進入可否(350) → マイログ(360) ---
 map.createPane('districtPane');
 map.getPane('districtPane').style.zIndex = 320;
-// ★追加：受援拠点エリア用のレイヤー（地区エリアより上、進入可否より下に配置）
-map.createPane('basePane');
-map.getPane('basePane').style.zIndex = 350;
 
-// --- ★追加：マイログ用レイヤー（初期OFF・マイログモード時に自動ON） ---
+map.createPane('basePane');
+map.getPane('basePane').style.zIndex = 335; // ★修正：accessPane(350)より背面に配置
+
+map.createPane('accessPane');
+map.getPane('accessPane').style.zIndex = 350;
+
 map.createPane('myLogPane');
 map.getPane('myLogPane').style.zIndex = 360;
-let myLogsGroup = L.featureGroup();
 
-// --- レイヤーコントロールの追加 ---
-const baseMaps = { "Google マップ": googleRoad, "Google 航空写真": googleSatellite, "地理院地図 (標準)": gsiStd, "地理院地図 (淡色：見易い)": gsiPale };
-const overlays = { "🚰 水利ピン": markersGroup, "📍 目標物ラベル": targetMarkersGroup, "🚒 進入可否": accessAreasGroup, "🏃 マイログ": myLogsGroup };
+// --- オーバーレイグループ ---
+let accessAreasGroup = L.featureGroup().addTo(map);
+let aidBasesGroup = L.featureGroup().addTo(map); // ★追加：受援拠点専用の独立チェックボックス用グループ
+let myLogsGroup = L.featureGroup();              // 初期OFF・マイログモード時に自動ON
+
+// --- レイヤーコントロールの追加（全モードでチェックボックス切替可能） ---
+const baseMaps = {
+    "Google マップ": googleRoad,
+    "Google 航空写真": googleSatellite,
+    "地理院地図 (標準)": gsiStd,
+    "地理院地図 (淡色：見易い)": gsiPale
+};
+const overlays = {
+    "🚰 水利ピン": markersGroup,
+    "📍 目標物ラベル": targetMarkersGroup,
+    "🚒 進入可否・通り・地区": accessAreasGroup,
+    "⛺ 受援拠点": aidBasesGroup, // ★追加：全モードでチェックボックスON/OFF可能
+    "🏃 マイログ": myLogsGroup
+};
 L.control.layers(baseMaps, overlays, { position: 'topright' }).addTo(map);
 
 // --- 凡例（Legend）とテストモード起動の隠しコマンド ---
-const legend = L.control({position: 'bottomleft'});
-legend.onAdd = function (map) {
+const legend = L.control({ position: 'bottomleft' });
+legend.onAdd = function() {
     const div = L.DomUtil.create('div', 'info legend');
     div.innerHTML = `
         <div style="background: rgba(255,255,255,0.9); padding: 8px; border-radius: 5px; box-shadow: 0 0 15px rgba(0,0,0,0.2); font-size: 11px; margin-bottom: 20px; margin-left: 10px; cursor: pointer;">
@@ -48,19 +61,22 @@ legend.onAdd = function (map) {
             <span style="color:#ffcc00; font-weight:bold;">⚠️</span> 点滅は「要点検」
         </div>
     `;
-    L.DomEvent.disableClickPropagation(div); 
-    
+    L.DomEvent.disableClickPropagation(div);
+
     // 隠しコマンド（3回タップでテストモード）
-    let tapCount = 0; let lastTap = 0;
-    div.addEventListener('click', function(e) {
-        let now = Date.now();
-        if (now - lastTap < 500) { 
+    let tapCount = 0;
+    let lastTap = 0;
+    div.addEventListener('click', function() {
+        const now = Date.now();
+        if (now - lastTap < 500) {
             tapCount++;
-            if (tapCount === 3) { 
-                if (State.appMode !== 'test') document.getElementById('test-setup-modal').style.display = 'flex'; 
-                tapCount = 0; 
+            if (tapCount === 3) {
+                if (State.appMode !== 'test') document.getElementById('test-setup-modal').style.display = 'flex';
+                tapCount = 0;
             }
-        } else { tapCount = 1; }
+        } else {
+            tapCount = 1;
+        }
         lastTap = now;
     });
     return div;
@@ -68,78 +84,107 @@ legend.onAdd = function (map) {
 legend.addTo(map);
 
 // --- GPSトラッキングのイベント設定 ---
-map.on('locationfound', function(e) { 
-    if (State.currentLocationMarker) map.removeLayer(State.currentLocationMarker); 
-    State.currentLocationMarker = L.circleMarker(e.latlng, { 
-        radius: 8, 
-        fillColor: State.isTracking ? "#28a745" : "#007bff", 
-        color: "#ffffff", 
-        weight: 2, 
-        opacity: 1, 
-        fillOpacity: 0.9 
-    }).addTo(map).bindPopup("<b>現在地</b>"); 
+map.on('locationfound', function(e) {
+    if (State.currentLocationMarker) map.removeLayer(State.currentLocationMarker);
+    State.currentLocationMarker = L.circleMarker(e.latlng, {
+        radius: 8,
+        fillColor: State.isTracking ? "#28a745" : "#007bff",
+        color: "#ffffff",
+        weight: 2,
+        opacity: 1,
+        fillOpacity: 0.9
+    }).addTo(map).bindPopup("<b>現在地</b>");
 });
 
-map.on('dragstart', function() { 
-    if (State.isTracking) { 
-        State.isTracking = false; 
-        map.stopLocate(); 
-        let btn = document.getElementById('gps-btn'); 
-        btn.classList.remove('tracking'); 
-        btn.innerHTML = '<span class="btn-icon">📍</span><span class="btn-text pc-only">現在地</span><span class="btn-text sp-only">現在地</span>'; 
-    } 
+map.on('dragstart', function() {
+    if (State.isTracking) {
+        State.isTracking = false;
+        map.stopLocate();
+        const btn = document.getElementById('gps-btn');
+        btn.classList.remove('tracking');
+        btn.innerHTML = '<span class="btn-icon">📍</span><span class="btn-text pc-only">現在地</span><span class="btn-text sp-only">現在地</span>';
+    }
 });
 
-// --- ヘルパー関数 ---
+// --- 共通ヘルパー関数 ---
 function isPublicWater(suiriNumber) {
-    let str = String(suiriNumber || "");
-    if (!str || !str.includes("-")) return true; 
-    let parts = str.split("-"); 
+    const str = String(suiriNumber || "");
+    if (!str || !str.includes("-")) return true;
+    const parts = str.split("-");
     return parts.length > 1 && parts[1].trim().length > 0 && parts[1].trim().charAt(0) !== "6";
 }
 
 function getTargetColor(type) {
-    if (!type) return '#64748b'; 
-    if (type.includes('交差点')) return '#3b82f6'; 
-    if (type.includes('幼') || type.includes('保') || type.includes('学')) return '#ec4899'; 
-    if (type.includes('ヘリ') || type.includes('消防')) return '#f59e0b'; 
-    if (type.includes('病院') || type.includes('医療') || type.includes('医大')) return '#10b981'; 
-    if (type.includes('警察') || type.includes('交番')) return '#8b5cf6'; 
-    return '#64748b'; 
+    if (!type) return '#64748b';
+    if (type.includes('交差点')) return '#3b82f6';
+    if (type.includes('幼') || type.includes('保') || type.includes('学')) return '#ec4899';
+    if (type.includes('ヘリ') || type.includes('消防')) return '#f59e0b';
+    if (type.includes('病院') || type.includes('医療') || type.includes('医大')) return '#10b981';
+    if (type.includes('警察') || type.includes('交番')) return '#8b5cf6';
+    return '#64748b';
 }
 
-// Googleドライブの共有URLを直接画像表示用URL（Google CDN）に変換
+// Googleドライブの共有URLをLGWAN対応の直接画像表示用URL（Google CDN）に変換
 function getDriveImageUrl(url) {
     if (!url) return "";
-    let match = url.match(/\/d\/(.*?)\//);
-    if (match && match[1]) {
-        return `https://lh3.googleusercontent.com/d/${match[1]}`;
+    const match = url.match(/\/d\/(.*?)\//);
+    return (match && match[1]) ? `https://lh3.googleusercontent.com/d/${match[1]}` : url;
+}
+
+function escapeHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+
+// 図形（線・円・多角形）の中心座標を算出する共通ヘルパー
+function getShapeCenter(shape, coords, layer) {
+    if (shape === 'line' && Array.isArray(coords) && coords.length >= 2) {
+        let totalDist = 0;
+        const segDists = [];
+        for (let i = 1; i < coords.length; i++) {
+            const d = map.distance(coords[i - 1], coords[i]);
+            segDists.push(d);
+            totalDist += d;
+        }
+        const halfDist = totalDist / 2;
+        let acc = 0;
+        for (let i = 0; i < segDists.length; i++) {
+            if (acc + segDists[i] >= halfDist && segDists[i] > 0) {
+                const ratio = (halfDist - acc) / segDists[i];
+                return [
+                    coords[i][0] + (coords[i + 1][0] - coords[i][0]) * ratio,
+                    coords[i][1] + (coords[i + 1][1] - coords[i][1]) * ratio
+                ];
+            }
+            acc += segDists[i];
+        }
+        return coords[0];
     }
-    return url;
+    if (shape === 'circle') return coords;
+    if (shape === 'polygon' && layer) return layer.getBounds().getCenter();
+    return null;
 }
 
 // --- 水利ピンの描画処理 ---
 function renderMarkers(dataToRender, skipFit) {
-    markersGroup.clearLayers(); 
+    markersGroup.clearLayers();
     if (State.appMode === 'test') return;
-    
+
     dataToRender.forEach(function(row) {
         if (!row["緯度"] || !row["経度"]) return;
-        
-        let isAlert = (row["要調査"] === "要点検"); 
-        let className = (row["水利種別"] === "消火栓") ? "marker-hydrant" : "marker-tank"; 
+
+        const isAlert = (row["要調査"] === "要点検");
+        let className = (row["水利種別"] === "消火栓") ? "marker-hydrant" : "marker-tank";
         if (isAlert) className += " alert-marker";
-        
-        let customIcon = L.divIcon({ className: className, iconSize: [24, 24], iconAnchor: [12, 12] }); 
-        let categoryText = isPublicWater(row["水利番号"]) ? "公設" : "私設";
-        
-        let farImageUrl = getDriveImageUrl(row["遠景写真"]);
-        let nearImageUrl = getDriveImageUrl(row["近景写真"]);
+
+        const customIcon = L.divIcon({ className: className, iconSize: [24, 24], iconAnchor: [12, 12] });
+        const categoryText = isPublicWater(row["水利番号"]) ? "公設" : "私設";
+        const farImageUrl = getDriveImageUrl(row["遠景写真"]);
+        const nearImageUrl = getDriveImageUrl(row["近景写真"]);
 
         let popupContent = `<div class="popup-title">${row["水利種別"]} (${row["水利番号"]})</div>${isAlert ? `<div class="popup-alert">⚠️ 要点検</div>` : ''}<table class="popup-table"><tr><th>地区</th><td>${row["地区"] || "-"}</td></tr><tr><th>区分</th><td>${categoryText}</td></tr><tr><th>前回点検</th><td>${row["前回調査日"] || "未実施"}</td></tr><tr><th>写真更新</th><td>${row["写真更新日"] || "未添付"}</td></tr><tr><th>点検結果</th><td>${row["点検結果"] || "未入力"}</td></tr><tr><th>異常の種類</th><td>${row["異常の種類"] || "-"}</td></tr><tr><th>塗装レベル</th><td>${row["塗装レベル"] || "-"}</td></tr><tr><th>コメント</th><td>${row["コメント"] || "-"}</td></tr></table>`;
-        
+
         if (farImageUrl || nearImageUrl) {
-            let photoDateStr = row["写真更新日"] ? `<span style="font-size:9px; font-weight:normal;">(${row["写真更新日"]})</span>` : "";
+            const photoDateStr = row["写真更新日"] ? `<span style="font-size:9px; font-weight:normal;">(${row["写真更新日"]})</span>` : "";
             popupContent += `<div style="display: flex; gap: 5px; margin-top: 10px; flex-wrap: wrap;">`;
             if (farImageUrl) {
                 popupContent += `<div style="flex: 1; min-width: 45%;"><div style="font-size: 10px; color: #666; margin-bottom: 2px;">📸 遠景 ${photoDateStr}</div><img src="${farImageUrl}" referrerpolicy="no-referrer" style="width: 100%; border-radius: 4px; border: 1px solid #ddd; cursor: pointer;" onclick="openImageModal('${farImageUrl}')" onerror="this.parentNode.style.display='none'"></div>`;
@@ -149,10 +194,9 @@ function renderMarkers(dataToRender, skipFit) {
             }
             popupContent += `</div>`;
         }
-        
+
         if (State.appMode === 'edit' || State.appMode === 'photo_only') {
-            let isPhotoMode = (State.appMode === 'photo_only');
-            
+            const isPhotoMode = (State.appMode === 'photo_only');
             popupContent += `
             <button class="form-toggle" onclick="toggleForm('${row["水利番号"]}')">${isPhotoMode ? '📸 写真を追加する' : '✏️ 点検結果を入力する'}</button>
             <div class="input-form" id="form-${row["水利番号"]}">
@@ -189,7 +233,6 @@ function renderMarkers(dataToRender, skipFit) {
                         <input type="text" id="input-comment-${row["水利番号"]}" placeholder="状況など">
                     </div>
                 </div>
-                
                 <div class="form-group" style="margin-top:10px;">
                     <label style="color:#0369a1;">📸 遠景写真（全体）</label>
                     <input type="file" id="input-far-${row['水利番号']}" accept="image/*" style="font-size:11px; padding:5px; background:#fff; border:1px solid #ccc; width:100%; box-sizing:border-box;">
@@ -198,46 +241,44 @@ function renderMarkers(dataToRender, skipFit) {
                     <label style="color:#0369a1;">📸 近景写真（異常箇所）</label>
                     <input type="file" id="input-near-${row['水利番号']}" accept="image/*" style="font-size:11px; padding:5px; background:#fff; border:1px solid #ccc; width:100%; box-sizing:border-box;">
                 </div>
-                
                 <button class="form-submit-btn" id="btn-${row["水利番号"]}" onclick="submitReport('${row["水利番号"]}')">スプレッドシートへ送信</button>
             </div>
             `;
         }
 
-        L.marker([row["緯度"], row["経度"]], {icon: customIcon}).bindPopup(popupContent, { closeOnClick: false, autoClose: false }).addTo(markersGroup);
+        L.marker([row["緯度"], row["経度"]], { icon: customIcon }).bindPopup(popupContent, { closeOnClick: false, autoClose: false }).addTo(markersGroup);
     });
 
-    if (!skipFit && State.searchTab === 'water') {
-        if (markersGroup.getLayers().length > 0) { map.fitBounds(markersGroup.getBounds(), { padding: [50, 50], maxZoom: 17 }); }
+    if (!skipFit && State.searchTab === 'water' && markersGroup.getLayers().length > 0) {
+        map.fitBounds(markersGroup.getBounds(), { padding: [50, 50], maxZoom: 17 });
     }
 }
 
 // --- 目標物ピンの描画処理（undefined対策版） ---
 function renderTargetMarkers(dataToRender, skipFit) {
-    targetMarkersGroup.clearLayers(); 
+    targetMarkersGroup.clearLayers();
     if (State.appMode === 'test') return;
-    
+
     dataToRender.forEach(function(row) {
         if (!row["緯度"] || !row["経度"]) return;
-        
-        let color = getTargetColor(row["種別"]); 
-        let iconHtml = `<div class="marker-target-wrapper"><div class="marker-target-label" style="border-left: 4px solid ${color}; color: #0f172a; border-color: ${color};">${row["名称"]}</div></div>`;
-        let customIcon = L.divIcon({ className: 'marker-target-container', html: iconHtml, iconSize: [0, 0] });
-        
-        let photoDateDisplay = (row["写真更新日"] && row["写真更新日"] !== "undefined") ? row["写真更新日"] : "未添付";
+
+        const color = getTargetColor(row["種別"]);
+        const iconHtml = `<div class="marker-target-wrapper"><div class="marker-target-label" style="border-left: 4px solid ${color}; color: #0f172a; border-color: ${color};">${row["名称"]}</div></div>`;
+        const customIcon = L.divIcon({ className: 'marker-target-container', html: iconHtml, iconSize: [0, 0] });
+
+        const photoDateDisplay = (row["写真更新日"] && row["写真更新日"] !== "undefined") ? row["写真更新日"] : "未添付";
         let popupContent = `<div class="popup-title target" style="border-bottom-color:${color};">${row["名称"]}</div><table class="popup-table"><tr><th>種別</th><td>${row["種別"] || "-"}</td></tr><tr><th>管轄署</th><td>${row["管轄署"] || "-"}</td></tr><tr><th>住所</th><td>${row["住所"] || "-"}</td></tr><tr><th>写真更新</th><td>${photoDateDisplay}</td></tr></table>`;
-        
+
         if (row["写真"] && row["写真"] !== "undefined") {
-            let targetImgUrl = getDriveImageUrl(row["写真"]);
+            const targetImgUrl = getDriveImageUrl(row["写真"]);
             if (targetImgUrl && targetImgUrl !== "undefined") {
-                let photoDateStr = (row["写真更新日"] && row["写真更新日"] !== "undefined") ? `<span style="font-size:9px; font-weight:normal;">(${row["写真更新日"]})</span>` : "";
+                const photoDateStr = (row["写真更新日"] && row["写真更新日"] !== "undefined") ? `<span style="font-size:9px; font-weight:normal;">(${row["写真更新日"]})</span>` : "";
                 popupContent += `<div style="margin-top: 10px;"><div style="font-size: 10px; color: #666; margin-bottom: 2px;">📸 写真 ${photoDateStr}</div><img src="${targetImgUrl}" referrerpolicy="no-referrer" style="width: 100%; border-radius: 4px; border: 1px solid #ddd; cursor: pointer;" onclick="openImageModal('${targetImgUrl}')" onerror="this.parentNode.style.display='none'"></div>`;
             }
         }
 
         if (State.appMode === 'edit' || State.appMode === 'photo_only') {
-            let safeId = String(row["名称"]).replace(/[^a-zA-Z0-9ぁ-んァ-ヶ亜-熙]/g, ""); 
-            if (!safeId) safeId = "unknown";
+            const safeId = String(row["名称"]).replace(/[^a-zA-Z0-9ぁ-んァ-ヶ亜-熙]/g, "") || "unknown";
             popupContent += `
             <button class="form-toggle" onclick="toggleForm('target-${safeId}')">📸 写真を追加する</button>
             <div class="input-form" id="form-target-${safeId}">
@@ -249,29 +290,29 @@ function renderTargetMarkers(dataToRender, skipFit) {
             </div>
             `;
         }
-        
-        L.marker([row["緯度"], row["経度"]], {icon: customIcon, zIndexOffset: 1000}).bindPopup(popupContent, { closeOnClick: false, autoClose: false }).addTo(targetMarkersGroup);
+
+        L.marker([row["緯度"], row["経度"]], { icon: customIcon, zIndexOffset: 1000 }).bindPopup(popupContent, { closeOnClick: false, autoClose: false }).addTo(targetMarkersGroup);
     });
-    
-    if (!skipFit && State.searchTab === 'target') {
-        if (targetMarkersGroup.getLayers().length > 0) { map.fitBounds(targetMarkersGroup.getBounds(), { padding: [50, 50], maxZoom: 16 }); }
+
+    if (!skipFit && State.searchTab === 'target' && targetMarkersGroup.getLayers().length > 0) {
+        map.fitBounds(targetMarkersGroup.getBounds(), { padding: [50, 50], maxZoom: 16 });
     }
 }
 
 // --- テスト用の特殊マーカー描画処理 ---
 function renderTargetMarkersForTest(centerLatLng) {
     targetMarkersGroup.clearLayers();
-    let pool = State.targetsData.filter(row => {
+    const pool = State.targetsData.filter(row => {
         if (!row["緯度"] || !row["経度"]) return false;
         return map.distance(centerLatLng, L.latLng(row["緯度"], row["経度"])) < 1500;
     });
-    
+
     pool.forEach(function(row) {
-        let color = getTargetColor(row["種別"]); 
-        let safeName = (row["名称"] || "").replace(/'/g, "\\'"); 
-        let iconHtml = `<div class="marker-target-wrapper"><div class="marker-target-label test-hidden-label" onclick="this.innerText='${safeName}'; this.style.borderColor='${color}'; this.style.borderLeft='4px solid ${color}'; this.style.color='#0f172a'; this.classList.remove('test-hidden-label'); event.stopPropagation();"></div></div>`;
-        let customIcon = L.divIcon({ className: 'marker-target-container', html: iconHtml, iconSize: [0, 0] });
-        let marker = L.marker([row["緯度"], row["経度"]], {icon: customIcon, zIndexOffset: 900}).addTo(targetMarkersGroup);
+        const color = getTargetColor(row["種別"]);
+        const safeName = (row["名称"] || "").replace(/'/g, "\\'");
+        const iconHtml = `<div class="marker-target-wrapper"><div class="marker-target-label test-hidden-label" onclick="this.innerText='${safeName}'; this.style.borderColor='${color}'; this.style.borderLeft='4px solid ${color}'; this.style.color='#0f172a'; this.classList.remove('test-hidden-label'); event.stopPropagation();"></div></div>`;
+        const customIcon = L.divIcon({ className: 'marker-target-container', html: iconHtml, iconSize: [0, 0] });
+        const marker = L.marker([row["緯度"], row["経度"]], { icon: customIcon, zIndexOffset: 900 }).addTo(targetMarkersGroup);
         TestManager.elements.push(marker);
     });
 }
@@ -297,36 +338,39 @@ function openImageModal(imgUrl) {
 }
 
 // ==========================================
-// 🚒 進入可否エリア（線・円・多角形）描画・作図・編集機能
+// 🚒 進入可否・通り・地区・受援拠点 描画・作図・編集機能
 // ==========================================
 
 const ACCESS_CATEGORIES = {
-    blue:       { label: '🔵 大型車両可能',             color: '#2563eb', placeholder: '例：見た目は狭いが大型進入可' },
-    green:      { label: '🟢 中型車両可能',             color: '#16a34a', placeholder: '例：中型ポンプ車まで進入可' },
-    yellow:     { label: '🟡 救急車ギリギリ',           color: '#f59e0b', placeholder: '例：幅員2.1m・夜間路駐注意' },
-    red:        { label: '🔴 車両進入不能',             color: '#dc2626', placeholder: '例：幅員1.5m・ホース延長のみ' },
-    flood:      { label: '🌊 冠水箇所（注意）',         color: '#06b6d4', dashArray: '8, 6', placeholder: '例：大雨時にアンダーパス冠水・通行不可' },
-    pink:       { label: '🩷 通り名・幹線道路',         color: '#ec4899', isHighlighter: true, showLabel: true, placeholder: '例：けやき大通り（1行目が地図にラベル表示されます）' },
-    district:   { label: '🗺️ 地区エリア（自動色分け）', color: '#0f766e', isDistrict: true, showLabel: true, placeholder: '例：宮地区（1行目がバッジ表示＆自動で色分けされます）' },
-    base_land:  { label: '⛺ 陸上隊進出拠点',           color: '#ea580c', icon: '⛺', isAidBase: true, showLabel: true, placeholder: '例：紀三井寺公園\n収容500台・進入:海南IC/R42・073-444-7565' },
-    base_water: { label: '⚓ 水上小隊進出拠点',         color: '#0369a1', icon: '⚓', isAidBase: true, showLabel: true, placeholder: '例：和歌山本港（西浜第3岸壁）\n目標:南海フェリーターミナル' },
-    base_camp:  { label: '🏕️ 宿営・宿泊場所',           color: '#0f766e', icon: '🏕️', isAidBase: true, showLabel: true, placeholder: '例：和歌山競輪場\nAP舗装・水道10・トイレ10・駐車50台' },
-    base_heli:  { label: '🚁 航空拠点・ヘリ場',         color: '#1e293b', icon: '🚁', isAidBase: true, showLabel: true, placeholder: '例：コスモパーク加太（FB）\n最大駐機9機・給油30,000L・照明有' },
-    base_fuel:  { label: '⛽ 燃料補給（陸・水）',       color: '#b45309', icon: '⛽', isAidBase: true, showLabel: true, placeholder: '例：セルフ和歌山インター\nガソリン144kl・軽油16kl・073-472-4223' },
-    base_hq:    { label: '🏛️ 調整・指揮本部',           color: '#9f1239', icon: '🏛️', isAidBase: true, showLabel: true, placeholder: '例：県調整本部（県庁南別館）\n連絡先:073-441-2262' },
-    purple:     { label: '🟣 その他（自由）',           color: '#9333ea', placeholder: '例：奥の空き地で転回可能' }
+    // グループ1：進入可否・冠水
+    blue:       { group: 'access',   label: '🔵 大型車両可能',       color: '#2563eb', placeholder: '例：見た目は狭いが大型進入可' },
+    green:      { group: 'access',   label: '🟢 中型車両可能',       color: '#16a34a', placeholder: '例：中型ポンプ車まで進入可' },
+    yellow:     { group: 'access',   label: '🟡 救急車ギリギリ',     color: '#f59e0b', placeholder: '例：幅員2.1m・夜間路駐注意' },
+    red:        { group: 'access',   label: '🔴 車両進入不能',       color: '#dc2626', placeholder: '例：幅員1.5m・ホース延長のみ' },
+    flood:      { group: 'access',   label: '🌊 冠水箇所（注意）',   color: '#06b6d4', dashArray: '8, 6', placeholder: '例：大雨時にアンダーパス冠水・通行不可' },
+    purple:     { group: 'access',   label: '🟣 その他（自由）',     color: '#9333ea', placeholder: '例：奥の空き地で転回可能' },
+    // グループ2：地図情報（通り・地区）
+    pink:       { group: 'mapinfo',  label: '🩷 通り名・幹線道路',   color: '#ec4899', isHighlighter: true, showLabel: true, placeholder: '例：けやき大通り（1行目が地図にラベル表示されます）' },
+    district:   { group: 'mapinfo',  label: '🗺️ 地区エリア',         color: '#0f766e', isDistrict: true, showLabel: true, placeholder: '例：宮地区（1行目がバッジ表示＆自動で色分けされます）' },
+    // グループ3：緊急消防援助隊 受援拠点（不要なものは1行削除で調整可能）
+    base_land:  { group: 'aidbase',  label: '⛺ 陸上隊進出拠点',     color: '#ea580c', icon: '⛺', isAidBase: true, showLabel: true, placeholder: '例：紀三井寺公園\n収容500台・進入:海南IC/R42・073-444-7565' },
+    base_water: { group: 'aidbase',  label: '⚓ 水上小隊進出拠点',   color: '#0369a1', icon: '⚓', isAidBase: true, showLabel: true, placeholder: '例：和歌山本港（西浜第3岸壁）\n目標:南海フェリーターミナル' },
+    base_camp:  { group: 'aidbase',  label: '🏕️ 宿営・宿泊場所',     color: '#0f766e', icon: '🏕️', isAidBase: true, showLabel: true, placeholder: '例：和歌山競輪場\nAP舗装・水道10・トイレ10・駐車50台' },
+    base_heli:  { group: 'aidbase',  label: '🚁 航空拠点・ヘリ場',   color: '#1e293b', icon: '🚁', isAidBase: true, showLabel: true, placeholder: '例：コスモパーク加太（FB）\n最大駐機9機・給油30,000L・照明有' },
+    base_fuel:  { group: 'aidbase',  label: '⛽ 燃料補給（陸・水）', color: '#b45309', icon: '⛽', isAidBase: true, showLabel: true, placeholder: '例：セルフ和歌山インター\nガソリン144kl・軽油16kl・073-472-4223' },
+    base_hq:    { group: 'aidbase',  label: '🏛️ 調整・指揮本部',     color: '#9f1239', icon: '🏛️', isAidBase: true, showLabel: true, placeholder: '例：県調整本部（県庁南別館）\n連絡先:073-441-2262' }
 };
 
-// ★追加：地区名から自動で8色のパレットを割り当てる関数
+const ACCESS_CATEGORY_GROUPS = [
+    { key: 'access',  title: '🚒 進入可否・冠水' },
+    { key: 'mapinfo', title: '🗺️ 地図情報（通り・地区）' },
+    { key: 'aidbase', title: '⛺ 緊急消防援助隊 受援拠点' }
+];
+
+// 地区名から自動で8色のパレットを割り当てる関数
 const DISTRICT_PALETTE = [
-    '#2563eb', // ブルー
-    '#059669', // エメラルド
-    '#d97706', // アンバー
-    '#7c3aed', // バイオレット
-    '#db2777', // ローズ
-    '#0891b2', // シアン
-    '#65a30d', // ライム
-    '#ea580c'  // オレンジ
+    '#2563eb', '#059669', '#d97706', '#7c3aed',
+    '#db2777', '#0891b2', '#65a30d', '#ea580c'
 ];
 
 function getDistrictColor(name) {
@@ -358,10 +402,6 @@ function ensureAccessFilterLoaded() {
     State.accessAuthorFilter = 'ALL';
 }
 
-function escapeHtml(str) {
-    return String(str || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
-}
-
 // --- 右上コントロール（複数選択ボタン＆作図ボタン） ---
 const accessControl = L.control({ position: 'topright' });
 accessControl.onAdd = function() {
@@ -370,7 +410,7 @@ accessControl.onAdd = function() {
     div.innerHTML = `
         <button id="access-author-filter-btn" onclick="openAccessAuthorModal(null)"
             style="background:#fff; color:#1e293b; border:2px solid #cbd5e1; border-radius:6px; padding:7px 10px; font-size:12px; font-weight:bold; box-shadow:0 2px 6px rgba(0,0,0,0.2); cursor:pointer;">
-            🚒 進入可否: 全員
+            🚒 作図表示: 全員
         </button>
         <button id="access-draw-start-btn" onclick="openAccessShapeMenu()"
             style="display:none; background:#8b5cf6; color:#fff; border:2px solid #fff; border-radius:8px; padding:8px 12px; font-size:13px; font-weight:bold; box-shadow:0 3px 8px rgba(0,0,0,0.3); cursor:pointer;">
@@ -387,22 +427,17 @@ window.toggleAccessDrawButton = function(show) {
     if (btn) btn.style.display = show ? 'block' : 'none';
 };
 
-// --- 右上ボタンのラベル表示を更新 ---
 window.updateAccessAuthorFilter = function() {
     ensureAccessFilterLoaded();
     const btn = document.getElementById('access-author-filter-btn');
     if (!btn || typeof State === 'undefined') return;
     const filter = State.accessAuthorFilter;
     if (filter === 'ALL') {
-        btn.innerText = '🚒 進入可否: 全員';
+        btn.innerText = '🚒 作図表示: 全員';
     } else if (Array.isArray(filter)) {
-        if (filter.length === 0) {
-            btn.innerText = '🚒 進入可否: 非表示';
-        } else if (filter.length === 1) {
-            btn.innerText = `🚒 ${filter[0]}`;
-        } else {
-            btn.innerText = `🚒 進入可否: ${filter.length}名`;
-        }
+        if (filter.length === 0) btn.innerText = '🚒 作図表示: 非表示';
+        else if (filter.length === 1) btn.innerText = `🚒 ${filter[0]}`;
+        else btn.innerText = `🚒 作図表示: ${filter.length}名`;
     }
 };
 
@@ -421,7 +456,7 @@ window.openAccessAuthorModal = function(targetMode) {
         modal.innerHTML = `
             <div style="background:#fff; width:92%; max-width:340px; border-radius:12px; padding:18px; box-shadow:0 4px 20px rgba(0,0,0,0.35); box-sizing:border-box;">
                 <h3 style="margin:0 0 6px; font-size:16px; color:#1e293b; text-align:center;">🚒 表示する作図の登録者</h3>
-                <p style="margin:0 0 12px; font-size:12px; color:#64748b; text-align:center;">チェックを入れた人の進入可否データのみ表示します（複数選択可）</p>
+                <p style="margin:0 0 12px; font-size:12px; color:#64748b; text-align:center;">チェックを入れた登録者のデータのみ表示します（複数選択可）</p>
                 <div style="display:flex; gap:8px; margin-bottom:10px;">
                     <button type="button" onclick="toggleAllAccessAuthors(true)" style="flex:1; padding:8px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">✅ 全員選択</button>
                     <button type="button" onclick="toggleAllAccessAuthors(false)" style="flex:1; padding:8px; background:#f8fafc; color:#475569; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">⬜ すべて解除</button>
@@ -460,8 +495,7 @@ window.openAccessAuthorModal = function(targetMode) {
         }).join('');
     }
 
-    const confirmBtn = document.getElementById('access-author-confirm-btn');
-    confirmBtn.innerText = pendingAccessModalMode ? '🗺️ マップを開く' : '✅ 表示を更新';
+    document.getElementById('access-author-confirm-btn').innerText = pendingAccessModalMode ? '🗺️ マップを開く' : '✅ 表示を更新';
     modal.style.display = 'flex';
 };
 
@@ -478,9 +512,7 @@ window.applyAccessAuthorSelection = function() {
         State.accessAuthorFilter = (checkedVals.length === allCbs.length) ? 'ALL' : checkedVals;
     }
 
-    try {
-        localStorage.setItem(ACCESS_FILTER_STORAGE_KEY, JSON.stringify(State.accessAuthorFilter));
-    } catch (e) {}
+    try { localStorage.setItem(ACCESS_FILTER_STORAGE_KEY, JSON.stringify(State.accessAuthorFilter)); } catch (e) {}
 
     document.getElementById('access-author-modal').style.display = 'none';
     updateAccessAuthorFilter();
@@ -494,21 +526,20 @@ window.applyAccessAuthorSelection = function() {
     }
 };
 
-// --- 進入可否エリアの地図描画（複数選択対応・線の太さ半分・スマホ用透明タップ判定付き・編集ボタン付き） ---
+// --- 進入可否・通り・地区・受援拠点の地図描画 ---
 window.renderAccessAreas = function() {
     ensureAccessFilterLoaded();
     accessAreasGroup.clearLayers();
+    aidBasesGroup.clearLayers(); // ★追加：受援拠点グループもクリア
     if (typeof State === 'undefined' || State.appMode === 'test') return;
+
     const list = State.accessAreasData || [];
     const filter = State.accessAuthorFilter;
-
     if (Array.isArray(filter) && filter.length === 0) return;
 
     list.forEach(row => {
         const author = String(row["登録者"] || "匿名").trim();
-        if (filter !== 'ALL') {
-            if (!Array.isArray(filter) || !filter.includes(author)) return;
-        }
+        if (filter !== 'ALL' && (!Array.isArray(filter) || !filter.includes(author))) return;
 
         const cat = ACCESS_CATEGORIES[row["区分"]] || ACCESS_CATEGORIES.purple;
         const shape = row["図形"];
@@ -516,15 +547,15 @@ window.renderAccessAreas = function() {
         try { coords = (typeof row["座標"] === 'string') ? JSON.parse(row["座標"]) : row["座標"]; } catch (e) { return; }
         if (!coords) return;
 
-        let layer = null;
         const rawMemo = String(row["メモ"] || "").trim();
         const labelText = rawMemo ? rawMemo.split(/\r?\n/)[0].trim() : '';
 
-        // ★変更：地区エリア・受援拠点エリア・通り名・冠水破線を自動判別して描画設定
         const isDistrict = Boolean(cat.isDistrict);
         const isAidBase  = Boolean(cat.isAidBase);
-        const isAreaOnly = isDistrict || isAidBase; // 多角形/円本体の誤タップを防止する対象
+        const isAreaOnly = isDistrict || isAidBase;
 
+        // ★変更：受援拠点は専用グループ（aidBasesGroup）へ描画して右上チェックボックスで独立切替
+        const targetGroup = isAidBase ? aidBasesGroup : accessAreasGroup;
         const drawColor   = isDistrict ? getDistrictColor(labelText) : cat.color;
         const targetPane  = isDistrict ? 'districtPane' : (isAidBase ? 'basePane' : 'accessPane');
         const lineWeight  = isAreaOnly ? 2.5 : (cat.isHighlighter ? 6 : (cat.dashArray ? 4 : 3));
@@ -532,88 +563,38 @@ window.renderAccessAreas = function() {
         const fillOpacity = isDistrict ? 0.12 : (isAidBase ? 0.18 : 0.25);
         const dashOpt     = cat.dashArray || null;
 
+        let layer = null;
         if (shape === 'line' && Array.isArray(coords) && coords.length >= 2) {
-            // 見た目用の線（タップ判定はOFFにして透明太線に任せる）
             L.polyline(coords, {
-                pane: targetPane,
-                color: drawColor,
-                weight: lineWeight,
-                opacity: lineOpacity,
-                dashArray: dashOpt,
-                lineCap: 'round',
-                lineJoin: 'round',
-                interactive: false
-            }).addTo(accessAreasGroup);
+                pane: targetPane, color: drawColor, weight: lineWeight,
+                opacity: lineOpacity, dashArray: dashOpt,
+                lineCap: 'round', lineJoin: 'round', interactive: false
+            }).addTo(targetGroup);
 
-            // スマホ用タップ判定の透明な太線（地区エリア・受援拠点は誤タップ防止のためOFF）
             layer = L.polyline(coords, {
-                pane: targetPane,
-                color: drawColor,
-                weight: 24,
-                opacity: 0.001,
-                interactive: !isAreaOnly
+                pane: targetPane, color: drawColor, weight: 24,
+                opacity: 0.001, interactive: !isAreaOnly
             });
         } else if (shape === 'circle' && Array.isArray(coords) && coords.length === 2) {
-            const r = Number(row["半径"]) || 30;
             layer = L.circle(coords, {
-                pane: targetPane,
-                radius: r,
-                color: drawColor,
-                weight: lineWeight,
-                opacity: lineOpacity,
-                dashArray: dashOpt,
-                fillColor: drawColor,
-                fillOpacity: fillOpacity,
+                pane: targetPane, radius: Number(row["半径"]) || 30,
+                color: drawColor, weight: lineWeight, opacity: lineOpacity,
+                dashArray: dashOpt, fillColor: drawColor, fillOpacity: fillOpacity,
                 interactive: !isAreaOnly
             });
         } else if (shape === 'polygon' && Array.isArray(coords) && coords.length >= 3) {
             layer = L.polygon(coords, {
-                pane: targetPane,
-                color: drawColor,
-                weight: lineWeight,
-                opacity: lineOpacity,
-                dashArray: dashOpt,
-                fillColor: drawColor,
-                fillOpacity: fillOpacity,
-                interactive: !isAreaOnly
+                pane: targetPane, color: drawColor, weight: lineWeight,
+                opacity: lineOpacity, dashArray: dashOpt, fillColor: drawColor,
+                fillOpacity: fillOpacity, interactive: !isAreaOnly
             });
         }
         if (!layer) return;
 
-        // ラベル・ナビ用の中心座標を算出
-        let labelPos = null;
-        if (shape === 'line' && Array.isArray(coords) && coords.length >= 2) {
-            let totalDist = 0;
-            const segDists = [];
-            for (let i = 1; i < coords.length; i++) {
-                const d = map.distance(coords[i - 1], coords[i]);
-                segDists.push(d);
-                totalDist += d;
-            }
-            const halfDist = totalDist / 2;
-            let acc = 0;
-            labelPos = coords[0];
-            for (let i = 0; i < segDists.length; i++) {
-                if (acc + segDists[i] >= halfDist && segDists[i] > 0) {
-                    const ratio = (halfDist - acc) / segDists[i];
-                    labelPos = [
-                        coords[i][0] + (coords[i + 1][0] - coords[i][0]) * ratio,
-                        coords[i][1] + (coords[i + 1][1] - coords[i][1]) * ratio
-                    ];
-                    break;
-                }
-                acc += segDists[i];
-            }
-        } else if (shape === 'circle') {
-            labelPos = coords;
-        } else if (shape === 'polygon') {
-            labelPos = layer.getBounds().getCenter();
-        }
-
+        const labelPos = getShapeCenter(shape, coords, layer);
         const memoHtml = rawMemo ? escapeHtml(rawMemo).replace(/\n/g, '<br>') : '（メモなし）';
         const isPhotoMode = (State.appMode === 'photo_only');
 
-        // ★追加：受援拠点は全モードで「Googleマップでナビ」ボタンを表示
         let navBtnHtml = '';
         if (isAidBase && labelPos) {
             const navLat = Array.isArray(labelPos) ? labelPos[0] : labelPos.lat;
@@ -643,23 +624,20 @@ window.renderAccessAreas = function() {
             </div>
         `;
 
-        // 地区エリア・受援拠点は図形本体を背面描画のみとし、それ以外は本体にポップアップを紐付け
         if (isAreaOnly) {
-            layer.addTo(accessAreasGroup);
+            layer.addTo(targetGroup);
         } else {
-            layer.bindPopup(popupHtml).addTo(accessAreasGroup);
+            layer.bindPopup(popupHtml).addTo(targetGroup);
         }
 
-        // ★変更：通り名・地区エリア・受援拠点の白背景枠付きバッジ表示
+        // 通り名・地区エリア・受援拠点の白背景枠付きバッジ表示
         const baseFallback = isAidBase ? cat.label : (isDistrict ? '（地区名未入力）' : '');
         let displayLabel = labelText || baseFallback;
-        // 受援拠点のバッジ先頭にアイコンを自動付与（メモ1行目に既にアイコンがなければ）
         if (isAidBase && labelText && cat.icon && !labelText.startsWith(cat.icon)) {
             displayLabel = `${cat.icon} ${labelText}`;
         }
 
         if (cat.showLabel && displayLabel && labelPos) {
-            // 受援拠点は全モードでバッジをタップ可能（詳細＆ナビ起動）、地区エリアはパトロールモード時のみ
             const canTapBadge = isAidBase || (isDistrict && isPhotoMode);
             const badgeStyle = (isDistrict || isAidBase)
                 ? `position:relative; transform:translate(-50%,-50%); display:inline-block; white-space:nowrap; background:rgba(255,255,255,0.95); color:${drawColor}; border:2px solid ${drawColor}; border-radius:6px; padding:2px 8px; font-size:12px; font-weight:bold; box-shadow:0 2px 5px rgba(0,0,0,0.25); pointer-events:${canTapBadge ? 'auto' : 'none'}; cursor:${canTapBadge ? 'pointer' : 'default'};`
@@ -675,10 +653,8 @@ window.renderAccessAreas = function() {
                 icon: labelIcon,
                 interactive: canTapBadge
             });
-            if (canTapBadge) {
-                labelMarker.bindPopup(popupHtml);
-            }
-            labelMarker.addTo(accessAreasGroup);
+            if (canTapBadge) labelMarker.bindPopup(popupHtml);
+            labelMarker.addTo(targetGroup);
         }
     });
 };
@@ -686,7 +662,7 @@ window.renderAccessAreas = function() {
 // --- 作図ステート管理 ---
 const AccessDraw = {
     active: false,
-    shape: null, // 'line' | 'circle' | 'polygon'
+    shape: null,
     points: [],
     radius: 30,
     tempGroup: L.featureGroup().addTo(map),
@@ -694,7 +670,6 @@ const AccessDraw = {
     editingId: null
 };
 
-// ① 図形選択ポップアップ
 window.openAccessShapeMenu = function() {
     let modal = document.getElementById('access-shape-modal');
     if (!modal) {
@@ -705,9 +680,9 @@ window.openAccessShapeMenu = function() {
             <div style="background:#fff; width:90%; max-width:320px; border-radius:12px; padding:20px; text-align:center; box-shadow:0 4px 15px rgba(0,0,0,0.3);">
                 <h3 style="margin:0 0 8px; font-size:17px; color:#1e293b;">✏️ 描く図形を選択</h3>
                 <p style="font-size:12px; color:#64748b; margin:0 0 16px;">※幹線道路は登録不要です</p>
-                <button onclick="startAccessDrawing('line')" style="display:block; width:100%; padding:13px; margin-bottom:10px; background:#2563eb; color:#fff; border:none; border-radius:8px; font-size:14px; font-weight:bold; cursor:pointer;">〰️ 線を描く（道路）</button>
-                <button onclick="startAccessDrawing('circle')" style="display:block; width:100%; padding:13px; margin-bottom:10px; background:#10b981; color:#fff; border:none; border-radius:8px; font-size:14px; font-weight:bold; cursor:pointer;">⭕ 円で囲む（エリア）</button>
-                <button onclick="startAccessDrawing('polygon')" style="display:block; width:100%; padding:13px; margin-bottom:14px; background:#f59e0b; color:#fff; border:none; border-radius:8px; font-size:14px; font-weight:bold; cursor:pointer;">⬟ 多角形で囲む（住宅街）</button>
+                <button onclick="startAccessDrawing('line')" style="display:block; width:100%; padding:13px; margin-bottom:10px; background:#2563eb; color:#fff; border:none; border-radius:8px; font-size:14px; font-weight:bold; cursor:pointer;">〰️ 線を描く（道路・通り）</button>
+                <button onclick="startAccessDrawing('circle')" style="display:block; width:100%; padding:13px; margin-bottom:10px; background:#10b981; color:#fff; border:none; border-radius:8px; font-size:14px; font-weight:bold; cursor:pointer;">⭕ 円で囲む（エリア・拠点）</button>
+                <button onclick="startAccessDrawing('polygon')" style="display:block; width:100%; padding:13px; margin-bottom:14px; background:#f59e0b; color:#fff; border:none; border-radius:8px; font-size:14px; font-weight:bold; cursor:pointer;">⬟ 多角形で囲む（地区・拠点）</button>
                 <button onclick="document.getElementById('access-shape-modal').style.display='none'" style="display:block; width:100%; padding:11px; background:#e2e8f0; color:#475569; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">キャンセル</button>
             </div>
         `;
@@ -716,7 +691,6 @@ window.openAccessShapeMenu = function() {
     modal.style.display = 'flex';
 };
 
-// ② 作図モード開始＆画面下部ツールバー表示
 window.startAccessDrawing = function(shape) {
     document.getElementById('access-shape-modal').style.display = 'none';
     AccessDraw.active = true;
@@ -760,18 +734,6 @@ window.startAccessDrawing = function(shape) {
     bar.style.display = 'block';
 };
 
-// 地図タップで作図点を追加
-map.on('click', function(e) {
-    if (!AccessDraw.active) return;
-    const pt = [Number(e.latlng.lat.toFixed(6)), Number(e.latlng.lng.toFixed(6))];
-    if (AccessDraw.shape === 'circle') {
-        AccessDraw.points = [pt];
-    } else {
-        AccessDraw.points.push(pt);
-    }
-    redrawTempAccessShape();
-});
-
 window.updateCircleRadius = function(val) {
     AccessDraw.radius = Number(val);
     const lbl = document.getElementById('access-radius-label');
@@ -808,7 +770,6 @@ window.cancelAccessDrawing = function() {
     if (bar) bar.style.display = 'none';
 };
 
-// ③ 確定ボタン押下時のバリデーション＆距離チェック
 window.finishAccessDrawing = function() {
     if (AccessDraw.shape === 'line') {
         if (AccessDraw.points.length < 2) return showMessage("線を引くには2点以上タップしてください。");
@@ -817,9 +778,7 @@ window.finishAccessDrawing = function() {
             totalMeters += map.distance(AccessDraw.points[i - 1], AccessDraw.points[i]);
         }
         if (totalMeters >= 300) {
-            if (!window.confirm(`⚠️ 線が長めです（約${Math.round(totalMeters)}m）。\n幹線道路は登録不要ですが、このまま登録へ進みますか？`)) {
-                return;
-            }
+            if (!window.confirm(`⚠️ 線が長めです（約${Math.round(totalMeters)}m）。\n幹線道路は登録不要ですが、このまま登録へ進みますか？`)) return;
         }
     } else if (AccessDraw.shape === 'polygon') {
         if (AccessDraw.points.length < 3) return showMessage("多角形を作るには3点以上タップしてください。");
@@ -829,17 +788,14 @@ window.finishAccessDrawing = function() {
     openAccessSaveModal();
 };
 
-// 既存図形の編集モーダルを開く
 window.openAccessEditModal = function(id) {
     const target = (State.accessAreasData || []).find(r => String(r["ID"]).trim() === String(id).trim());
-    if (!target) {
-        return showMessage("対象の図形データが見つかりません。");
-    }
+    if (!target) return showMessage("対象の図形データが見つかりません。");
     map.closePopup();
     openAccessSaveModal(target);
 };
 
-// ④ 区分・メモ・ニックネーム入力モーダル（新規登録・編集 兼用）
+// ★改善：区分選択を3グループ＋2列グリッドにしてスマホでも全14項目がひと目で見渡せるUIに
 function openAccessSaveModal(editData = null) {
     AccessDraw.editingId = editData ? String(editData["ID"]).trim() : null;
 
@@ -849,16 +805,15 @@ function openAccessSaveModal(editData = null) {
         modal.id = 'access-save-modal';
         modal.style.cssText = 'display:none; position:fixed; z-index:10000; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.7); align-items:center; justify-content:center;';
         modal.innerHTML = `
-            <div style="background:#fff; width:92%; max-width:360px; border-radius:12px; padding:18px; box-shadow:0 4px 20px rgba(0,0,0,0.35); max-height:90vh; overflow-y:auto; box-sizing:border-box;">
-                <h3 id="access-save-modal-title" style="margin:0 0 12px; font-size:16px; color:#1e293b; text-align:center;">🚒 進入可否の登録</h3>
-                <div style="font-size:12px; font-weight:bold; color:#475569; margin-bottom:6px;">区分を選択：</div>
-                <div id="access-cat-buttons" style="display:flex; flex-direction:column; gap:6px; margin-bottom:8px;"></div>
+            <div style="background:#fff; width:94%; max-width:400px; border-radius:12px; padding:16px; box-shadow:0 4px 20px rgba(0,0,0,0.35); max-height:92vh; overflow-y:auto; box-sizing:border-box;">
+                <h3 id="access-save-modal-title" style="margin:0 0 10px; font-size:16px; color:#1e293b; text-align:center;">🚒 作図の登録</h3>
+                <div id="access-cat-buttons" style="margin-bottom:8px;"></div>
                 <div id="access-blue-warning" style="display:none; background:#fef2f2; border:1px solid #fecaca; color:#dc2626; font-size:11px; font-weight:bold; padding:7px; border-radius:6px; margin-bottom:10px;">
                     ※幹線道路は登録不要。一見狭いが進入できる裏道のみ登録してください。
                 </div>
                 <div style="margin-bottom:10px;">
-                    <label style="display:block; font-size:12px; font-weight:bold; color:#475569; margin-bottom:4px;">メモ（任意）：</label>
-                    <textarea id="access-memo-input" rows="2" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;"></textarea>
+                    <label style="display:block; font-size:12px; font-weight:bold; color:#475569; margin-bottom:4px;">メモ（1行目がラベル表示）：</label>
+                    <textarea id="access-memo-input" rows="3" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;"></textarea>
                 </div>
                 <div style="margin-bottom:14px;">
                     <label style="display:block; font-size:12px; font-weight:bold; color:#475569; margin-bottom:4px;">登録者（ニックネーム・任意）：</label>
@@ -875,28 +830,43 @@ function openAccessSaveModal(editData = null) {
 
     const catBox = document.getElementById('access-cat-buttons');
     catBox.innerHTML = '';
-    Object.keys(ACCESS_CATEGORIES).forEach(key => {
-        const c = ACCESS_CATEGORIES[key];
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.dataset.cat = key;
-        btn.innerText = c.label;
-        btn.style.cssText = `padding:9px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; text-align:left; border:2px solid ${c.color}; background:#fff; color:#1e293b;`;
-        btn.onclick = () => selectAccessCategory(key);
-        catBox.appendChild(btn);
+
+    ACCESS_CATEGORY_GROUPS.forEach(grp => {
+        const keysInGroup = Object.keys(ACCESS_CATEGORIES).filter(k => ACCESS_CATEGORIES[k].group === grp.key);
+        if (keysInGroup.length === 0) return;
+
+        const heading = document.createElement('div');
+        heading.innerText = grp.title;
+        heading.style.cssText = 'font-size:11px; font-weight:bold; color:#475569; margin:8px 0 4px; padding-left:2px;';
+        catBox.appendChild(heading);
+
+        const grid = document.createElement('div');
+        grid.style.cssText = 'display:grid; grid-template-columns:1fr 1fr; gap:6px;';
+
+        keysInGroup.forEach(key => {
+            const c = ACCESS_CATEGORIES[key];
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.dataset.cat = key;
+            btn.innerText = c.label;
+            btn.style.cssText = `padding:8px 6px; border-radius:6px; font-weight:bold; font-size:11.5px; cursor:pointer; text-align:left; border:2px solid ${c.color}; background:#fff; color:#1e293b; line-height:1.25;`;
+            btn.onclick = () => selectAccessCategory(key);
+            grid.appendChild(btn);
+        });
+        catBox.appendChild(grid);
     });
 
     const titleEl = document.getElementById('access-save-modal-title');
     const submitBtn = document.getElementById('access-save-submit-btn');
 
     if (editData) {
-        titleEl.innerText = '✏️ 進入可否の編集';
+        titleEl.innerText = '✏️ 作図の編集';
         submitBtn.innerText = '変更を保存';
         document.getElementById('access-memo-input').value = editData["メモ"] || '';
         document.getElementById('access-author-input').value = editData["登録者"] || '';
         selectAccessCategory(ACCESS_CATEGORIES[editData["区分"]] ? editData["区分"] : 'purple');
     } else {
-        titleEl.innerText = '🚒 進入可否の登録';
+        titleEl.innerText = '🚒 作図の登録';
         submitBtn.innerText = 'スプレッドシートへ保存';
         document.getElementById('access-memo-input').value = '';
         document.getElementById('access-author-input').value = localStorage.getItem('suiri_access_author') || '';
@@ -919,7 +889,6 @@ function selectAccessCategory(key) {
     document.getElementById('access-memo-input').placeholder = cat.placeholder;
 }
 
-// ⑤ GASへ保存・更新送信
 window.submitAccessArea = async function() {
     const btn = document.getElementById('access-save-submit-btn');
     const memo = document.getElementById('access-memo-input').value.trim();
@@ -932,38 +901,34 @@ window.submitAccessArea = async function() {
     btn.innerText = isEdit ? '更新中...' : '保存中...';
 
     try {
-        let res;
-        if (isEdit) {
-            const payload = {
+        const payload = isEdit
+            ? {
                 action: 'update_access_area',
                 id: AccessDraw.editingId,
                 category: AccessDraw.selectedCategory,
                 memo: memo,
                 author: author || '匿名'
-            };
-            res = await updateAccessAreaInGAS(payload);
-        } else {
-            const coordsToSend = (AccessDraw.shape === 'circle') ? AccessDraw.points[0] : AccessDraw.points;
-            const payload = {
+            }
+            : {
                 action: 'save_access_area',
                 shape: AccessDraw.shape,
                 category: AccessDraw.selectedCategory,
-                coords: coordsToSend,
+                coords: (AccessDraw.shape === 'circle') ? AccessDraw.points[0] : AccessDraw.points,
                 radius: (AccessDraw.shape === 'circle') ? AccessDraw.radius : '',
                 memo: memo,
                 author: author || '匿名'
             };
-            res = await saveAccessAreaToGAS(payload);
-        }
+
+        const res = isEdit ? await updateAccessAreaInGAS(payload) : await saveAccessAreaToGAS(payload);
 
         if (res.success) {
             document.getElementById('access-save-modal').style.display = 'none';
             if (isEdit) {
                 AccessDraw.editingId = null;
-                showMessage('✅ 進入可否の内容を更新しました！');
+                showMessage('✅ 作図内容を更新しました！');
             } else {
                 cancelAccessDrawing();
-                showMessage('✅ 進入可否エリアを保存しました！');
+                showMessage('✅ 作図を保存しました！');
             }
             if (typeof refreshMapData === 'function') refreshMapData();
         } else {
@@ -978,9 +943,8 @@ window.submitAccessArea = async function() {
     }
 };
 
-// ⑥ GASへ削除送信
 window.confirmDeleteAccessArea = async function(id) {
-    if (!window.confirm('この進入可否図形を削除しますか？')) return;
+    if (!window.confirm('この図形を削除しますか？')) return;
     map.closePopup();
     try {
         const res = await deleteAccessAreaFromGAS(id);
@@ -1025,7 +989,6 @@ function ensureMyLogFilterLoaded() {
     State.myLogAuthorFilter = 'ALL';
 }
 
-// 進入可否コントロールの表示切替（マイログモード時は隠す）
 window.toggleAccessControls = function(showFilter, showDraw) {
     const filterBtn = document.getElementById('access-author-filter-btn');
     const drawBtn = document.getElementById('access-draw-start-btn');
@@ -1033,7 +996,6 @@ window.toggleAccessControls = function(showFilter, showDraw) {
     if (drawBtn) drawBtn.style.display = showDraw ? 'block' : 'none';
 };
 
-// --- マイログ用 右上コントロール（ニックネーム選択＆ルート記録ボタン） ---
 const myLogControl = L.control({ position: 'topright' });
 myLogControl.onAdd = function() {
     const div = L.DomUtil.create('div', 'mylog-map-controls');
@@ -1054,7 +1016,6 @@ myLogControl.onAdd = function() {
 };
 myLogControl.addTo(map);
 
-// --- マイログ達成感サマリーバー（累計距離＋色別フィルタ） ---
 function ensureMyLogSummaryBar() {
     let bar = document.getElementById('mylog-summary-bar');
     if (!bar) {
@@ -1069,8 +1030,7 @@ function ensureMyLogSummaryBar() {
 window.toggleMyLogControls = function(show) {
     const ctrl = document.getElementById('mylog-map-controls');
     if (ctrl) ctrl.style.display = show ? 'flex' : 'none';
-    const bar = ensureMyLogSummaryBar();
-    bar.style.display = show ? 'block' : 'none';
+    ensureMyLogSummaryBar().style.display = show ? 'block' : 'none';
 };
 
 window.setMyLogLevelFilter = function(levelKey) {
@@ -1082,7 +1042,6 @@ function formatKm(meters) {
     return (meters >= 1000) ? `${(meters / 1000).toFixed(2)}km` : `${Math.round(meters)}m`;
 }
 
-// --- 右上ボタンのラベル更新 ---
 window.updateMyLogAuthorFilter = function() {
     ensureMyLogFilterLoaded();
     const btn = document.getElementById('mylog-author-filter-btn');
@@ -1097,7 +1056,6 @@ window.updateMyLogAuthorFilter = function() {
     }
 };
 
-// --- マイログ用 ニックネーム複数選択モーダル ---
 let pendingMyLogModalMode = null;
 
 window.openMyLogAuthorModal = function(targetMode) {
@@ -1151,8 +1109,7 @@ window.openMyLogAuthorModal = function(targetMode) {
         }).join('');
     }
 
-    const confirmBtn = document.getElementById('mylog-author-confirm-btn');
-    confirmBtn.innerText = pendingMyLogModalMode ? '🗺️ マップを開く' : '✅ 表示を更新';
+    document.getElementById('mylog-author-confirm-btn').innerText = pendingMyLogModalMode ? '🗺️ マップを開く' : '✅ 表示を更新';
     modal.style.display = 'flex';
 };
 
@@ -1169,9 +1126,7 @@ window.applyMyLogAuthorSelection = function() {
         State.myLogAuthorFilter = (checkedVals.length === allCbs.length) ? 'ALL' : checkedVals;
     }
 
-    try {
-        localStorage.setItem(MYLOG_FILTER_STORAGE_KEY, JSON.stringify(State.myLogAuthorFilter));
-    } catch (e) {}
+    try { localStorage.setItem(MYLOG_FILTER_STORAGE_KEY, JSON.stringify(State.myLogAuthorFilter)); } catch (e) {}
 
     document.getElementById('mylog-author-modal').style.display = 'none';
     updateMyLogAuthorFilter();
@@ -1185,7 +1140,6 @@ window.applyMyLogAuthorSelection = function() {
     }
 };
 
-// --- マイログの地図描画（赤→紫→青の自動重ね塗り＆総距離集計） ---
 window.renderMyLogs = function() {
     ensureMyLogFilterLoaded();
     myLogsGroup.clearLayers();
@@ -1196,18 +1150,14 @@ window.renderMyLogs = function() {
     const levelFilter = State.myLogLevelFilter || 'ALL';
 
     let totalMeters = 0;
-    let distByLevel = { red: 0, purple: 0, blue: 0 };
+    const distByLevel = { red: 0, purple: 0, blue: 0 };
 
     const authorFiltered = list.filter(row => {
         if (Array.isArray(authorFilter) && authorFilter.length === 0) return false;
         const author = String(row["登録者"] || "匿名").trim();
-        if (authorFilter !== 'ALL') {
-            if (!Array.isArray(authorFilter) || !authorFilter.includes(author)) return false;
-        }
-        return true;
+        return authorFilter === 'ALL' || (Array.isArray(authorFilter) && authorFilter.includes(author));
     });
 
-    // 重ね塗り順（赤:1 → 紫:2 → 青:3、同色なら古い→新しい順）に並べ替え
     const sorted = [...authorFiltered].sort((a, b) => {
         const ordA = (MYLOG_LEVELS[a["レベル"]] || MYLOG_LEVELS.red).order;
         const ordB = (MYLOG_LEVELS[b["レベル"]] || MYLOG_LEVELS.red).order;
@@ -1230,21 +1180,12 @@ window.renderMyLogs = function() {
         try { coords = (typeof row["座標"] === 'string') ? JSON.parse(row["座標"]) : row["座標"]; } catch (e) { return; }
         if (!Array.isArray(coords) || coords.length < 2) return;
 
-        // 見た目用の線
         L.polyline(coords, {
-            pane: 'myLogPane',
-            color: lv.color,
-            weight: lv.weight,
-            opacity: 0.9,
-            interactive: false
+            pane: 'myLogPane', color: lv.color, weight: lv.weight, opacity: 0.9, interactive: false
         }).addTo(myLogsGroup);
 
-        // スマホ用タップ判定の透明な太線
         const hitLayer = L.polyline(coords, {
-            pane: 'myLogPane',
-            color: lv.color,
-            weight: 24,
-            opacity: 0.001
+            pane: 'myLogPane', color: lv.color, weight: 24, opacity: 0.001
         });
 
         const author = String(row["登録者"] || "匿名").trim();
@@ -1273,7 +1214,6 @@ window.renderMyLogs = function() {
         hitLayer.bindPopup(popupHtml).addTo(myLogsGroup);
     });
 
-    // サマリーバーの更新（各色タップで絞り込み可能）
     const bar = ensureMyLogSummaryBar();
     const badgeStyle = (key) => {
         const active = (levelFilter === key);
@@ -1292,7 +1232,6 @@ window.renderMyLogs = function() {
     `;
 };
 
-// --- マイログ作図ステート（線のみ ＋ 現在地を打つボタン） ---
 const MyLogDraw = {
     active: false,
     points: [],
@@ -1334,19 +1273,8 @@ window.startMyLogDrawing = function() {
     bar.style.display = 'block';
 };
 
-// 地図タップでマイログの点を追加
-map.on('click', function(e) {
-    if (!MyLogDraw.active) return;
-    const pt = [Number(e.latlng.lat.toFixed(6)), Number(e.latlng.lng.toFixed(6))];
-    MyLogDraw.points.push(pt);
-    redrawTempMyLog();
-});
-
-// 📍現在地を点に追加
 window.addCurrentPosToMyLog = function() {
-    if (!navigator.geolocation) {
-        return showMessage("この端末では位置情報が利用できません。");
-    }
+    if (!navigator.geolocation) return showMessage("この端末では位置情報が利用できません。");
     navigator.geolocation.getCurrentPosition(
         function(pos) {
             const pt = [Number(pos.coords.latitude.toFixed(6)), Number(pos.coords.longitude.toFixed(6))];
@@ -1354,9 +1282,7 @@ window.addCurrentPosToMyLog = function() {
             map.panTo(pt);
             redrawTempMyLog();
         },
-        function() {
-            showMessage("現在地を取得できませんでした。位置情報の許可設定を確認してください。");
-        },
+        function() { showMessage("現在地を取得できませんでした。位置情報の許可設定を確認してください。"); },
         { enableHighAccuracy: true, timeout: 8000 }
     );
 };
@@ -1401,9 +1327,7 @@ window.cancelMyLogDrawing = function() {
 };
 
 window.finishMyLogDrawing = function() {
-    if (MyLogDraw.points.length < 2) {
-        return showMessage("ルートを記録するには2点以上タップ（または現在地追加）してください。");
-    }
+    if (MyLogDraw.points.length < 2) return showMessage("ルートを記録するには2点以上タップ（または現在地追加）してください。");
     openMyLogSaveModal(null);
 };
 
@@ -1475,8 +1399,7 @@ function openMyLogSaveModal(editData = null) {
         document.getElementById('mylog-author-input').value = editData["登録者"] || '';
         selectMyLogLevel(MYLOG_LEVELS[editData["レベル"]] ? editData["レベル"] : 'red');
     } else {
-        const distMeters = calcMyLogMeters(MyLogDraw.points);
-        titleEl.innerText = `🏃 マイログの記録（${formatKm(distMeters)}）`;
+        titleEl.innerText = `🏃 マイログの記録（${formatKm(calcMyLogMeters(MyLogDraw.points))}）`;
         submitBtn.innerText = '記録を保存';
         countWrap.style.display = 'none';
         document.getElementById('mylog-memo-input').value = '';
@@ -1509,19 +1432,16 @@ window.submitMyLog = async function() {
     btn.innerText = isEdit ? '更新中...' : '保存中...';
 
     try {
-        let res;
-        if (isEdit) {
-            const payload = {
+        const payload = isEdit
+            ? {
                 action: 'update_my_log',
                 id: MyLogDraw.editingId,
                 level: MyLogDraw.selectedLevel,
                 memo: memo,
                 author: author || '匿名',
                 incrementCount: document.getElementById('mylog-inc-count').checked
-            };
-            res = await updateMyLogInGAS(payload);
-        } else {
-            const payload = {
+            }
+            : {
                 action: 'save_my_log',
                 level: MyLogDraw.selectedLevel,
                 coords: MyLogDraw.points,
@@ -1529,8 +1449,8 @@ window.submitMyLog = async function() {
                 memo: memo,
                 author: author || '匿名'
             };
-            res = await saveMyLogToGAS(payload);
-        }
+
+        const res = isEdit ? await updateMyLogInGAS(payload) : await saveMyLogToGAS(payload);
 
         if (res.success) {
             document.getElementById('mylog-save-modal').style.display = 'none';
@@ -1570,3 +1490,19 @@ window.confirmDeleteMyLog = async function(id) {
         showMessage('❌ 通信エラーが発生しました。');
     }
 };
+
+// --- 地図クリックイベント（作図・マイログを1か所に統合） ---
+map.on('click', function(e) {
+    const pt = [Number(e.latlng.lat.toFixed(6)), Number(e.latlng.lng.toFixed(6))];
+    if (AccessDraw.active) {
+        if (AccessDraw.shape === 'circle') {
+            AccessDraw.points = [pt];
+        } else {
+            AccessDraw.points.push(pt);
+        }
+        redrawTempAccessShape();
+    } else if (MyLogDraw.active) {
+        MyLogDraw.points.push(pt);
+        redrawTempMyLog();
+    }
+});
