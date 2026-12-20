@@ -30,9 +30,13 @@ map.getPane('myLogPane').style.zIndex = 360;
 
 // --- オーバーレイグループ ---
 let accessAreasGroup = L.featureGroup().addTo(map);
-let aidBasesGroup = L.featureGroup().addTo(map); // ★追加：受援拠点専用の独立チェックボックス用グループ
-let myLogsGroup = L.featureGroup();              // 初期OFF・マイログモード時に自動ON
+let aidBasesGroup = L.featureGroup().addTo(map);                  // ★親グループ（レイヤー切替チェックボックス用）
+let aidBasesManualLayer = L.featureGroup().addTo(aidBasesGroup);  // ★進入可否シートの手描き拠点
+let aidBasesSheetLayer  = L.featureGroup().addTo(aidBasesGroup);  // ★受援拠点専用シート（県全域）
+let myLogsGroup = L.featureGroup();                               // 初期OFF・マイログモード時に自動ON
 
+// ★追加：受援拠点（県全域・多数描画）用の軽量Canvasレンダラー
+const aidBaseCanvasRenderer = L.canvas({ pane: 'basePane', padding: 0.5 });
 // --- レイヤーコントロールの追加（全モードでチェックボックス切替可能） ---
 const baseMaps = {
     "Google マップ": googleRoad,
@@ -530,7 +534,7 @@ window.applyAccessAuthorSelection = function() {
 window.renderAccessAreas = function() {
     ensureAccessFilterLoaded();
     accessAreasGroup.clearLayers();
-    aidBasesGroup.clearLayers(); // ★追加：受援拠点グループもクリア
+    aidBasesManualLayer.clearLayers(); // ★追加：受援拠点グループもクリア
     if (typeof State === 'undefined' || State.appMode === 'test') return;
 
     const list = State.accessAreasData || [];
@@ -555,7 +559,7 @@ window.renderAccessAreas = function() {
         const isAreaOnly = isDistrict || isAidBase;
 
         // ★変更：受援拠点は専用グループ（aidBasesGroup）へ描画して右上チェックボックスで独立切替
-        const targetGroup = isAidBase ? aidBasesGroup : accessAreasGroup;
+        const targetGroup = isAidBase ? aidBasesManualLayer : accessAreasGroup;
         const drawColor   = isDistrict ? getDistrictColor(labelText) : cat.color;
         const targetPane  = isDistrict ? 'districtPane' : (isAidBase ? 'basePane' : 'accessPane');
         const lineWeight  = isAreaOnly ? 2.5 : (cat.isHighlighter ? 6 : (cat.dashArray ? 4 : 3));
@@ -1835,3 +1839,298 @@ window.saveAccessGeometryEdit = async function() {
     map.on('zoomend', updateZoomLabelMode);
     updateZoomLabelMode();
 })();
+// ==========================================
+// ⛺ 県全域 受援拠点（専用シート）描画＆区分・管轄消防フィルタ機能
+// ==========================================
+const AIDBASE_FILTER_STORAGE_KEY = 'suiri_aidbase_filter_v1';
+let aidBaseFilterInitialized = false;
+
+const AIDBASE_CATEGORY_KEYS = ['base_land', 'base_water', 'base_camp', 'base_heli', 'base_fuel', 'base_hq'];
+
+function ensureAidBaseFilterLoaded() {
+    if (aidBaseFilterInitialized || typeof State === 'undefined') return;
+    aidBaseFilterInitialized = true;
+    try {
+        const raw = localStorage.getItem(AIDBASE_FILTER_STORAGE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && (parsed.cats === 'ALL' || Array.isArray(parsed.cats))) {
+                State.aidBaseCatFilter = parsed.cats;
+            }
+            if (parsed && (parsed.juris === 'ALL' || Array.isArray(parsed.juris))) {
+                State.aidBaseJuriFilter = parsed.juris;
+                return;
+            }
+        }
+    } catch (e) {}
+    // 初回デフォルト：区分は全選択、管轄消防は「和歌山市消防局」のみ（軽快表示・1タップで県全域へ切替可）
+    State.aidBaseCatFilter = 'ALL';
+    State.aidBaseJuriFilter = ['和歌山市消防局'];
+}
+
+// 右上に「⛺ 受援拠点フィルタ」ボタンを独立追加（全モード＆エマージェンシー対応）
+const aidBaseFilterControl = L.control({ position: 'topright' });
+aidBaseFilterControl.onAdd = function() {
+    const div = L.DomUtil.create('div', 'aidbase-filter-controls');
+    div.style.cssText = 'margin-top:6px;';
+    div.innerHTML = `
+        <button id="aidbase-filter-btn" onclick="openAidBaseFilterModal()"
+            style="background:#fff; color:#9a3412; border:2px solid #fdba74; border-radius:6px; padding:7px 10px; font-size:12px; font-weight:bold; box-shadow:0 2px 6px rgba(0,0,0,0.2); cursor:pointer;">
+            ⛺ 受援拠点: 絞込
+        </button>
+    `;
+    L.DomEvent.disableClickPropagation(div);
+    return div;
+};
+aidBaseFilterControl.addTo(map);
+
+window.updateAidBaseFilterButton = function(shownCount) {
+    ensureAidBaseFilterLoaded();
+    const btn = document.getElementById('aidbase-filter-btn');
+    if (!btn || typeof State === 'undefined') return;
+    const juri = State.aidBaseJuriFilter;
+    const cats = State.aidBaseCatFilter;
+    const countSuffix = (typeof shownCount === 'number') ? ` (${shownCount})` : '';
+
+    if ((Array.isArray(cats) && cats.length === 0) || (Array.isArray(juri) && juri.length === 0)) {
+        btn.innerText = '⛺ 受援拠点: 非表示';
+    } else if (juri === 'ALL' && cats === 'ALL') {
+        btn.innerText = `⛺ 受援拠点: 県全域${countSuffix}`;
+    } else if (Array.isArray(juri) && juri.length === 1) {
+        const shortJuri = juri[0].replace(/消防局|消防本部|消防事務組合/g, '');
+        btn.innerText = `⛺ ${shortJuri}${countSuffix}`;
+    } else {
+        btn.innerText = `⛺ 受援拠点: 絞込中${countSuffix}`;
+    }
+};
+
+window.openAidBaseFilterModal = function() {
+    ensureAidBaseFilterLoaded();
+    let modal = document.getElementById('aidbase-filter-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'aidbase-filter-modal';
+        modal.style.cssText = 'display:none; position:fixed; z-index:99999; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.72); align-items:center; justify-content:center; padding:12px; box-sizing:border-box;';
+        modal.innerHTML = `
+            <div style="background:#fff; width:100%; max-width:390px; max-height:88vh; overflow-y:auto; border-radius:14px; padding:16px; box-shadow:0 6px 24px rgba(0,0,0,0.4); box-sizing:border-box;">
+                <h3 style="margin:0 0 4px; font-size:16px; color:#9a3412; text-align:center;">⛺ 受援拠点の表示設定（県全域）</h3>
+                <p style="margin:0 0 10px; font-size:11.5px; color:#64748b; text-align:center;">必要な区分・管轄消防本部で絞り込めます</p>
+
+                <div style="font-size:12px; font-weight:bold; color:#1e293b; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center;">
+                    <span>① 拠点区分</span>
+                    <span style="display:flex; gap:6px;">
+                        <button type="button" onclick="toggleAidBaseCbs('.aidbase-cat-cb', true)" style="padding:3px 7px; font-size:11px; background:#fff7ed; color:#c2410c; border:1px solid #fdba74; border-radius:5px; cursor:pointer;">全選択</button>
+                        <button type="button" onclick="toggleAidBaseCbs('.aidbase-cat-cb', false)" style="padding:3px 7px; font-size:11px; background:#f8fafc; color:#475569; border:1px solid #cbd5e1; border-radius:5px; cursor:pointer;">全解除</button>
+                    </span>
+                </div>
+                <div id="aidbase-cat-list" style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:12px;"></div>
+
+                <div style="font-size:12px; font-weight:bold; color:#1e293b; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px;">
+                    <span>② 管轄消防本部</span>
+                    <span style="display:flex; gap:5px;">
+                        <button type="button" onclick="selectAidBaseWakayamaOnly()" style="padding:3px 7px; font-size:11px; background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd; border-radius:5px; font-weight:bold; cursor:pointer;">和歌山市のみ</button>
+                        <button type="button" onclick="toggleAidBaseCbs('.aidbase-juri-cb', true)" style="padding:3px 7px; font-size:11px; background:#fff7ed; color:#c2410c; border:1px solid #fdba74; border-radius:5px; cursor:pointer;">🌐 県全域</button>
+                        <button type="button" onclick="toggleAidBaseCbs('.aidbase-juri-cb', false)" style="padding:3px 7px; font-size:11px; background:#f8fafc; color:#475569; border:1px solid #cbd5e1; border-radius:5px; cursor:pointer;">解除</button>
+                    </span>
+                </div>
+                <div id="aidbase-juri-list" style="max-height:30vh; overflow-y:auto; border:1px solid #e2e8f0; border-radius:8px; padding:6px; background:#f8fafc; margin-bottom:14px;"></div>
+
+                <div style="display:flex; gap:8px;">
+                    <button type="button" onclick="document.getElementById('aidbase-filter-modal').style.display='none'" style="flex:1; padding:11px; background:#e2e8f0; color:#475569; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">閉じる</button>
+                    <button type="button" onclick="applyAidBaseFilterSelection()" style="flex:1.6; padding:11px; background:#ea580c; color:#fff; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">✅ 表示を更新</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+    }
+
+    const list = State.aidBasesData || [];
+
+    // 区分リスト構築
+    const catEl = document.getElementById('aidbase-cat-list');
+    catEl.innerHTML = AIDBASE_CATEGORY_KEYS.map(key => {
+        const c = ACCESS_CATEGORIES[key];
+        if (!c) return '';
+        const cnt = list.filter(r => String(r["区分"] || "").trim() === key).length;
+        const checked = (State.aidBaseCatFilter === 'ALL') || (Array.isArray(State.aidBaseCatFilter) && State.aidBaseCatFilter.includes(key));
+        return `
+            <label style="display:flex; align-items:center; gap:6px; padding:7px 6px; border:1.5px solid ${c.color}; border-radius:6px; font-size:11.5px; font-weight:bold; color:#1e293b; cursor:pointer; background:#fff;">
+                <input type="checkbox" class="aidbase-cat-cb" value="${key}" ${checked ? 'checked' : ''} style="width:16px; height:16px; accent-color:${c.color}; flex-shrink:0;">
+                <span>${c.label} <span style="color:#64748b; font-weight:normal;">(${cnt})</span></span>
+            </label>
+        `;
+    }).join('');
+
+    // 管轄消防本部リスト構築（和歌山市消防局を先頭に固定）
+    let juris = [...new Set(list.map(r => String(r["管轄消防"] || "その他").trim()).filter(Boolean))].sort();
+    if (juris.includes('和歌山市消防局')) {
+        juris = ['和歌山市消防局', ...juris.filter(j => j !== '和歌山市消防局')];
+    }
+
+    const juriEl = document.getElementById('aidbase-juri-list');
+    if (juris.length === 0) {
+        juriEl.innerHTML = '<div style="text-align:center; color:#64748b; font-size:12px; padding:14px;">「受援拠点」シートのデータがまだありません。</div>';
+    } else {
+        juriEl.innerHTML = juris.map(j => {
+            const cnt = list.filter(r => String(r["管轄消防"] || "その他").trim() === j).length;
+            const checked = (State.aidBaseJuriFilter === 'ALL') || (Array.isArray(State.aidBaseJuriFilter) && State.aidBaseJuriFilter.includes(j));
+            return `
+                <label style="display:flex; align-items:center; justify-content:space-between; padding:7px 8px; background:#fff; border-bottom:1px solid #e2e8f0; border-radius:4px; margin-bottom:3px; font-size:13px; color:#1e293b; cursor:pointer;">
+                    <span style="display:flex; align-items:center; gap:8px;">
+                        <input type="checkbox" class="aidbase-juri-cb" value="${escapeHtml(j)}" ${checked ? 'checked' : ''} style="width:17px; height:17px; accent-color:#ea580c;">
+                        <span>${escapeHtml(j)}</span>
+                    </span>
+                    <span style="font-size:11px; color:#64748b;">${cnt}件</span>
+                </label>
+            `;
+        }).join('');
+    }
+
+    modal.style.display = 'flex';
+};
+
+window.toggleAidBaseCbs = function(selector, checked) {
+    document.querySelectorAll(selector).forEach(cb => { cb.checked = checked; });
+};
+
+window.selectAidBaseWakayamaOnly = function() {
+    document.querySelectorAll('.aidbase-juri-cb').forEach(cb => {
+        cb.checked = (cb.value === '和歌山市消防局');
+    });
+};
+
+window.applyAidBaseFilterSelection = function() {
+    const catCbs = Array.from(document.querySelectorAll('.aidbase-cat-cb'));
+    const checkedCats = catCbs.filter(cb => cb.checked).map(cb => cb.value);
+    State.aidBaseCatFilter = (checkedCats.length === catCbs.length) ? 'ALL' : checkedCats;
+
+    const juriCbs = Array.from(document.querySelectorAll('.aidbase-juri-cb'));
+    if (juriCbs.length === 0) {
+        State.aidBaseJuriFilter = 'ALL';
+    } else {
+        const checkedJuris = juriCbs.filter(cb => cb.checked).map(cb => cb.value);
+        State.aidBaseJuriFilter = (checkedJuris.length === juriCbs.length) ? 'ALL' : checkedJuris;
+    }
+
+    try {
+        localStorage.setItem(AIDBASE_FILTER_STORAGE_KEY, JSON.stringify({
+            cats: State.aidBaseCatFilter,
+            juris: State.aidBaseJuriFilter
+        }));
+    } catch (e) {}
+
+    document.getElementById('aidbase-filter-modal').style.display = 'none';
+    if (!map.hasLayer(aidBasesGroup)) map.addLayer(aidBasesGroup);
+    renderAidBases();
+};
+
+// --- 受援拠点専用シートの地図描画 ---
+window.renderAidBases = function() {
+    ensureAidBaseFilterLoaded();
+    aidBasesSheetLayer.clearLayers();
+    if (typeof State === 'undefined' || State.appMode === 'test') return;
+
+    const list = State.aidBasesData || [];
+    const catFilter = State.aidBaseCatFilter;
+    const juriFilter = State.aidBaseJuriFilter;
+
+    if ((Array.isArray(catFilter) && catFilter.length === 0) || (Array.isArray(juriFilter) && juriFilter.length === 0)) {
+        updateAidBaseFilterButton(0);
+        return;
+    }
+
+    let shownCount = 0;
+
+    list.forEach(row => {
+        const catKey = String(row["区分"] || "base_land").trim();
+        const juri = String(row["管轄消防"] || "その他").trim();
+
+        if (catFilter !== 'ALL' && (!Array.isArray(catFilter) || !catFilter.includes(catKey))) return;
+        if (juriFilter !== 'ALL' && (!Array.isArray(juriFilter) || !juriFilter.includes(juri))) return;
+
+        const cat = ACCESS_CATEGORIES[catKey] || ACCESS_CATEGORIES.base_land;
+        const name = String(row["名称"] || "").trim() || cat.label;
+        const addr = String(row["住所"] || "").trim();
+        const memo = String(row["メモ"] || "").trim();
+        const radius = Number(row["半径"]) || 55;
+        let lat = Number(row["緯度"]);
+        let lng = Number(row["経度"]);
+
+        // 任意の多角形座標（K列）があれば多角形、なければ軽量Canvas円で描画
+        let polyCoords = null;
+        if (row["多角形座標"]) {
+            try {
+                const parsed = (typeof row["多角形座標"] === 'string') ? JSON.parse(row["多角形座標"]) : row["多角形座標"];
+                if (Array.isArray(parsed) && parsed.length >= 3) polyCoords = parsed;
+            } catch (e) {}
+        }
+
+        let centerPos = null;
+        if (polyCoords) {
+            const polyLayer = L.polygon(polyCoords, {
+                pane: 'basePane',
+                renderer: aidBaseCanvasRenderer,
+                color: cat.color,
+                weight: 2.5,
+                opacity: 0.9,
+                fillColor: cat.color,
+                fillOpacity: 0.18,
+                interactive: false
+            }).addTo(aidBasesSheetLayer);
+            const c = polyLayer.getBounds().getCenter();
+            centerPos = [c.lat, c.lng];
+            if (isNaN(lat) || isNaN(lng) || !lat || !lng) { lat = c.lat; lng = c.lng; }
+        } else {
+            if (isNaN(lat) || isNaN(lng) || !lat || !lng) return;
+            L.circle([lat, lng], {
+                pane: 'basePane',
+                renderer: aidBaseCanvasRenderer,
+                radius: radius,
+                color: cat.color,
+                weight: 2,
+                opacity: 0.85,
+                fillColor: cat.color,
+                fillOpacity: 0.16,
+                interactive: false
+            }).addTo(aidBasesSheetLayer);
+            centerPos = [lat, lng];
+        }
+
+        shownCount++;
+
+        const memoHtml = memo ? escapeHtml(memo).replace(/\r?\n/g, '<br>') : '（詳細情報なし）';
+        const addrHtml = addr ? `<div style="font-size:11.5px; color:#334155; margin-bottom:4px;">📍 ${escapeHtml(addr)}</div>` : '';
+        const navBtnHtml = `<a href="https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}" target="_blank" rel="noopener noreferrer" style="display:block; text-align:center; margin-top:8px; padding:9px; background:#059669; color:#fff; text-decoration:none; border-radius:6px; font-weight:bold; font-size:13px;">🚗 Googleマップでここへナビ</a>`;
+
+        const popupHtml = `
+            <div style="min-width:210px; font-size:13px;">
+                <div style="font-weight:bold; font-size:14px; color:${cat.color}; border-bottom:2px solid ${cat.color}; padding-bottom:4px; margin-bottom:6px;">
+                    ${cat.label}
+                </div>
+                <div style="font-weight:bold; font-size:14px; color:#0f172a; margin-bottom:4px;">${escapeHtml(name)}</div>
+                ${addrHtml}
+                <div style="margin-bottom:6px; color:#1e293b; line-height:1.45; font-size:12px; background:#f8fafc; padding:6px; border-radius:6px;">${memoHtml}</div>
+                <div style="font-size:11px; color:#64748b;">
+                    🚒 管轄: ${escapeHtml(juri)}<br>
+                    📅 基準日: ${escapeHtml(row["更新日"] || "-")}（県受援計画）
+                </div>
+                ${navBtnHtml}
+            </div>
+        `;
+
+        // 既存のズーム連動CSS（ズーム13以下は丸アイコン・14以上で名称展開）をそのまま適用
+        const iconChar = cat.icon || '📍';
+        const badgeHtml = `
+            <div class="zoom-badge aidbase-badge" title="${escapeHtml(iconChar + ' ' + name)}" style="position:relative; transform:translate(-50%,-50%); display:inline-flex; align-items:center; justify-content:center; gap:3px; white-space:nowrap; background:rgba(255,255,255,0.95); color:${cat.color}; border:2px solid ${cat.color}; border-radius:6px; padding:2px 8px; font-size:12px; font-weight:bold; box-shadow:0 2px 5px rgba(0,0,0,0.25); pointer-events:auto; cursor:pointer; box-sizing:border-box;">
+                <span class="zoom-badge-icon">${iconChar}</span>
+                <span class="zoom-badge-text">${escapeHtml(name)}</span>
+            </div>
+        `;
+        const labelIcon = L.divIcon({ className: '', iconSize: [0, 0], html: badgeHtml });
+        L.marker(centerPos, { pane: 'accessPane', icon: labelIcon, interactive: true })
+            .bindPopup(popupHtml)
+            .addTo(aidBasesSheetLayer);
+    });
+
+    updateAidBaseFilterButton(shownCount);
+};
