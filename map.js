@@ -30,9 +30,9 @@ map.getPane('myLogPane').style.zIndex = 360;
 
 // --- オーバーレイグループ ---
 let accessAreasGroup = L.featureGroup().addTo(map);
-let aidBasesGroup = L.featureGroup().addTo(map);                  // ★親グループ（レイヤー切替チェックボックス用）
-let aidBasesManualLayer = L.featureGroup().addTo(aidBasesGroup);  // ★進入可否シートの手描き拠点
-let aidBasesSheetLayer  = L.featureGroup().addTo(aidBasesGroup);  // ★受援拠点専用シート（県全域）
+let aidBasesGroup = L.featureGroup();                             // ★変更：初期OFF（エマージェンシー時のみ自動ON・通常時は手動ON可）
+let aidBasesManualLayer = L.featureGroup().addTo(aidBasesGroup);  // 進入可否シートの手描き拠点
+let aidBasesSheetLayer  = L.featureGroup().addTo(aidBasesGroup);  // 受援拠点専用シート（県全域）
 let myLogsGroup = L.featureGroup();                               // 初期OFF・マイログモード時に自動ON
 
 // ★追加：受援拠点（県全域・多数描画）用の軽量Canvasレンダラー
@@ -1868,11 +1868,12 @@ function ensureAidBaseFilterLoaded() {
     State.aidBaseJuriFilter = ['和歌山市消防局'];
 }
 
-// 右上に「⛺ 受援拠点フィルタ」ボタンを独立追加（全モード＆エマージェンシー対応）
+// 右上に「⛺ 受援拠点フィルタ」ボタンを独立追加（★変更：初期非表示・レイヤーON時のみ表示）
 const aidBaseFilterControl = L.control({ position: 'topright' });
 aidBaseFilterControl.onAdd = function() {
     const div = L.DomUtil.create('div', 'aidbase-filter-controls');
-    div.style.cssText = 'margin-top:6px;';
+    div.id = 'aidbase-filter-controls';
+    div.style.cssText = 'margin-top:6px; display:none;'; // ★変更：初期は非表示
     div.innerHTML = `
         <button id="aidbase-filter-btn" onclick="openAidBaseFilterModal()"
             style="background:#fff; color:#9a3412; border:2px solid #fdba74; border-radius:6px; padding:7px 10px; font-size:12px; font-weight:bold; box-shadow:0 2px 6px rgba(0,0,0,0.2); cursor:pointer;">
@@ -1883,6 +1884,26 @@ aidBaseFilterControl.onAdd = function() {
     return div;
 };
 aidBaseFilterControl.addTo(map);
+
+// ★追加：受援拠点レイヤーのON/OFF状態に合わせてフィルタボタンの表示を同期
+window.syncAidBaseControls = function() {
+    const ctrl = document.getElementById('aidbase-filter-controls');
+    if (!ctrl || typeof aidBasesGroup === 'undefined') return;
+    ctrl.style.display = map.hasLayer(aidBasesGroup) ? 'block' : 'none';
+};
+
+// ★追加：通常モードでレイヤー切替チェックボックスを手動ON/OFFしたときの連動
+map.on('overlayadd', function(e) {
+    if (e.layer === aidBasesGroup) {
+        syncAidBaseControls();
+        renderAidBases(); // チェックを入れた瞬間に描画
+    }
+});
+map.on('overlayremove', function(e) {
+    if (e.layer === aidBasesGroup) {
+        syncAidBaseControls();
+    }
+});
 
 window.updateAidBaseFilterButton = function(shownCount) {
     ensureAidBaseFilterLoaded();
@@ -2030,15 +2051,12 @@ window.renderAidBases = function() {
     aidBasesSheetLayer.clearLayers();
     if (typeof State === 'undefined' || State.appMode === 'test') return;
 
-    const list = State.aidBasesData || [];
-    const catFilter = State.aidBaseCatFilter;
-    const juriFilter = State.aidBaseJuriFilter;
-
-    if ((Array.isArray(catFilter) && catFilter.length === 0) || (Array.isArray(juriFilter) && juriFilter.length === 0)) {
-        updateAidBaseFilterButton(0);
+    // ★追加：受援拠点レイヤーがOFFのときは描画をスキップして通常モードを軽量化
+    if (!map.hasLayer(aidBasesGroup)) {
+        syncAidBaseControls();
+        updateAidBaseFilterButton();
         return;
     }
-
     let shownCount = 0;
 
     list.forEach(row => {
