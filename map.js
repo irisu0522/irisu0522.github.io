@@ -1868,16 +1868,16 @@ function ensureAidBaseFilterLoaded() {
     State.aidBaseJuriFilter = ['和歌山市消防局'];
 }
 
-// 右上に「⛺ 受援拠点フィルタ」ボタンを独立追加（★変更：初期非表示・レイヤーON時のみ表示）
+// 右上に「⛺ 受援拠点フィルタ」ボタンを常時表示
 const aidBaseFilterControl = L.control({ position: 'topright' });
 aidBaseFilterControl.onAdd = function() {
     const div = L.DomUtil.create('div', 'aidbase-filter-controls');
     div.id = 'aidbase-filter-controls';
-    div.style.cssText = 'margin-top:6px; display:none;'; // ★変更：初期は非表示
+    div.style.cssText = 'margin-top:6px; display:block;'; // ★変更：常時表示
     div.innerHTML = `
         <button id="aidbase-filter-btn" onclick="openAidBaseFilterModal()"
             style="background:#fff; color:#9a3412; border:2px solid #fdba74; border-radius:6px; padding:7px 10px; font-size:12px; font-weight:bold; box-shadow:0 2px 6px rgba(0,0,0,0.2); cursor:pointer;">
-            ⛺ 受援拠点: 絞込
+            ⛺ 受援拠点: 非表示
         </button>
     `;
     L.DomEvent.disableClickPropagation(div);
@@ -1885,23 +1885,36 @@ aidBaseFilterControl.onAdd = function() {
 };
 aidBaseFilterControl.addTo(map);
 
-// ★追加：受援拠点レイヤーのON/OFF状態に合わせてフィルタボタンの表示を同期
+// ★変更：ボタン自体は常に表示したまま、ラベル表記だけを同期する
 window.syncAidBaseControls = function() {
     const ctrl = document.getElementById('aidbase-filter-controls');
-    if (!ctrl || typeof aidBasesGroup === 'undefined') return;
-    ctrl.style.display = map.hasLayer(aidBasesGroup) ? 'block' : 'none';
+    if (ctrl) ctrl.style.display = 'block';
+    updateAidBaseFilterButton();
 };
 
-// ★追加：通常モードでレイヤー切替チェックボックスを手動ON/OFFしたときの連動
+// ★追加：エマージェンシー起動用（受援拠点を非表示・全未選択状態にリセット）
+window.resetAidBaseFilterToEmpty = function() {
+    aidBaseFilterInitialized = true; // localStorageからの復元を行わない
+    if (typeof State !== 'undefined') {
+        State.aidBaseCatFilter = [];
+        State.aidBaseJuriFilter = [];
+    }
+    if (typeof aidBasesSheetLayer !== 'undefined') aidBasesSheetLayer.clearLayers();
+    if (typeof aidBasesGroup !== 'undefined' && map.hasLayer(aidBasesGroup)) {
+        map.removeLayer(aidBasesGroup);
+    }
+    updateAidBaseFilterButton(0);
+};
+
+// レイヤー切替チェックボックス手動ON/OFF時の連動
 map.on('overlayadd', function(e) {
     if (e.layer === aidBasesGroup) {
-        syncAidBaseControls();
-        renderAidBases(); // チェックを入れた瞬間に描画
+        renderAidBases();
     }
 });
 map.on('overlayremove', function(e) {
     if (e.layer === aidBasesGroup) {
-        syncAidBaseControls();
+        updateAidBaseFilterButton(0);
     }
 });
 
@@ -1909,11 +1922,14 @@ window.updateAidBaseFilterButton = function(shownCount) {
     ensureAidBaseFilterLoaded();
     const btn = document.getElementById('aidbase-filter-btn');
     if (!btn || typeof State === 'undefined') return;
+
+    // ★変更：レイヤーがOFFのときは必ず「非表示」と表示する
+    const isLayerOn = (typeof aidBasesGroup !== 'undefined') && map.hasLayer(aidBasesGroup);
     const juri = State.aidBaseJuriFilter;
     const cats = State.aidBaseCatFilter;
     const countSuffix = (typeof shownCount === 'number') ? ` (${shownCount})` : '';
 
-    if ((Array.isArray(cats) && cats.length === 0) || (Array.isArray(juri) && juri.length === 0)) {
+    if (!isLayerOn || (Array.isArray(cats) && cats.length === 0) || (Array.isArray(juri) && juri.length === 0)) {
         btn.innerText = '⛺ 受援拠点: 非表示';
     } else if (juri === 'ALL' && cats === 'ALL') {
         btn.innerText = `⛺ 受援拠点: 県全域${countSuffix}`;
@@ -1924,7 +1940,6 @@ window.updateAidBaseFilterButton = function(shownCount) {
         btn.innerText = `⛺ 受援拠点: 絞込中${countSuffix}`;
     }
 };
-
 window.openAidBaseFilterModal = function() {
     ensureAidBaseFilterLoaded();
     let modal = document.getElementById('aidbase-filter-modal');
@@ -2033,16 +2048,30 @@ window.applyAidBaseFilterSelection = function() {
         State.aidBaseJuriFilter = (checkedJuris.length === juriCbs.length) ? 'ALL' : checkedJuris;
     }
 
-    try {
-        localStorage.setItem(AIDBASE_FILTER_STORAGE_KEY, JSON.stringify({
-            cats: State.aidBaseCatFilter,
-            juris: State.aidBaseJuriFilter
-        }));
-    } catch (e) {}
+    // ★変更：通常モード時の設定のみ保存（エマージェンシー中の一時変更で平常時設定を上書きしない）
+    if (typeof isEmergencyMode === 'undefined' || !isEmergencyMode) {
+        try {
+            localStorage.setItem(AIDBASE_FILTER_STORAGE_KEY, JSON.stringify({
+                cats: State.aidBaseCatFilter,
+                juris: State.aidBaseJuriFilter
+            }));
+        } catch (e) {}
+    }
 
     document.getElementById('aidbase-filter-modal').style.display = 'none';
-    if (!map.hasLayer(aidBasesGroup)) map.addLayer(aidBasesGroup);
-    renderAidBases();
+
+    // ★変更：選択が1つ以上あればレイヤーON、全解除ならレイヤーOFFにしてスッキリ非表示
+    const isEmpty = (Array.isArray(State.aidBaseCatFilter) && State.aidBaseCatFilter.length === 0)
+                 || (Array.isArray(State.aidBaseJuriFilter) && State.aidBaseJuriFilter.length === 0);
+
+    if (isEmpty) {
+        if (typeof aidBasesSheetLayer !== 'undefined') aidBasesSheetLayer.clearLayers();
+        if (map.hasLayer(aidBasesGroup)) map.removeLayer(aidBasesGroup);
+        updateAidBaseFilterButton(0);
+    } else {
+        if (!map.hasLayer(aidBasesGroup)) map.addLayer(aidBasesGroup);
+        renderAidBases();
+    }
 };
 
 // --- 受援拠点専用シートの地図描画（まるごと差し替え・修正版） ---
