@@ -398,7 +398,7 @@ function enterApp(mode, skipAuthorModal) {
     } else if (mode === 'my_log') {
         badge.innerText = '🏃 マイログ'; badge.style.backgroundColor = '#f97316';
     }
-
+　　
     setTimeout(() => {
         map.invalidateSize();
 
@@ -431,6 +431,11 @@ function enterApp(mode, skipAuthorModal) {
         if (typeof renderAccessAreas === 'function') renderAccessAreas();
         if (typeof updateMyLogAuthorFilter === 'function') updateMyLogAuthorFilter();
         if (typeof renderMyLogs === 'function') renderMyLogs();
+        // ★追加：通常モード起動時は受援拠点レイヤーを初期OFF（必要なときだけレイヤー切替で手動ON）
+        if (typeof aidBasesGroup !== 'undefined' && map.hasLayer(aidBasesGroup)) {
+            map.removeLayer(aidBasesGroup);
+        }
+        if (typeof syncAidBaseControls === 'function') syncAidBaseControls();
 
         map.locate({ setView: true, maxZoom: 17 });
     }, 100);
@@ -1059,6 +1064,12 @@ window.activateEmergencyMode = function() {
     ensureEmMapReady();
 
     if (typeof markersGroup !== 'undefined' && map.hasLayer(markersGroup)) map.removeLayer(markersGroup);
+    // ★追加：エマージェンシーモード起動時は受援拠点レイヤー＆フィルタボタンを自動ON
+    if (typeof aidBasesGroup !== 'undefined' && !map.hasLayer(aidBasesGroup)) {
+        map.addLayer(aidBasesGroup);
+    }
+    if (typeof syncAidBaseControls === 'function') syncAidBaseControls();
+    if (typeof renderAidBases === 'function') renderAidBases();
     if (document.getElementById('search-panel')) document.getElementById('search-panel').style.display = 'none';
 
     document.getElementById('emergency-crosshair').style.display = 'block';
