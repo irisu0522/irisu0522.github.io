@@ -104,7 +104,10 @@ async function loadData() {
         State.accessAreasData = result.accessAreas || [];
         if (typeof updateAccessAuthorFilter === 'function') updateAccessAuthorFilter();
         if (typeof renderAccessAreas === 'function') renderAccessAreas();
-
+        // ★追加：受援拠点（県全域専用シート）のデータを格納して描画
+        State.aidBasesData = result.aidBases || [];
+        if (typeof updateAidBaseFilterButton === 'function') updateAidBaseFilterButton();
+        if (typeof renderAidBases === 'function') renderAidBases();
         State.myLogsData = result.myLogs || [];
         if (typeof updateMyLogAuthorFilter === 'function') updateMyLogAuthorFilter();
         if (typeof renderMyLogs === 'function') renderMyLogs();
