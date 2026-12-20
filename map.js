@@ -2045,18 +2045,29 @@ window.applyAidBaseFilterSelection = function() {
     renderAidBases();
 };
 
-// --- 受援拠点専用シートの地図描画 ---
+// --- 受援拠点専用シートの地図描画（まるごと差し替え・修正版） ---
 window.renderAidBases = function() {
     ensureAidBaseFilterLoaded();
-    aidBasesSheetLayer.clearLayers();
+    if (typeof aidBasesSheetLayer !== 'undefined') aidBasesSheetLayer.clearLayers();
     if (typeof State === 'undefined' || State.appMode === 'test') return;
 
-    // ★追加：受援拠点レイヤーがOFFのときは描画をスキップして通常モードを軽量化
-    if (!map.hasLayer(aidBasesGroup)) {
-        syncAidBaseControls();
-        updateAidBaseFilterButton();
+    // ★修正：受援拠点レイヤーがOFFのときは描画をスキップして軽量化
+    if (typeof aidBasesGroup !== 'undefined' && !map.hasLayer(aidBasesGroup)) {
+        if (typeof syncAidBaseControls === 'function') syncAidBaseControls();
+        if (typeof updateAidBaseFilterButton === 'function') updateAidBaseFilterButton();
         return;
     }
+
+    // ★ここが抜けると「list is not defined」エラーになります
+    const list = State.aidBasesData || [];
+    const catFilter = State.aidBaseCatFilter;
+    const juriFilter = State.aidBaseJuriFilter;
+
+    if ((Array.isArray(catFilter) && catFilter.length === 0) || (Array.isArray(juriFilter) && juriFilter.length === 0)) {
+        updateAidBaseFilterButton(0);
+        return;
+    }
+
     let shownCount = 0;
 
     list.forEach(row => {
@@ -2136,7 +2147,6 @@ window.renderAidBases = function() {
             </div>
         `;
 
-        // 既存のズーム連動CSS（ズーム13以下は丸アイコン・14以上で名称展開）をそのまま適用
         const iconChar = cat.icon || '📍';
         const badgeHtml = `
             <div class="zoom-badge aidbase-badge" title="${escapeHtml(iconChar + ' ' + name)}" style="position:relative; transform:translate(-50%,-50%); display:inline-flex; align-items:center; justify-content:center; gap:3px; white-space:nowrap; background:rgba(255,255,255,0.95); color:${cat.color}; border:2px solid ${cat.color}; border-radius:6px; padding:2px 8px; font-size:12px; font-weight:bold; box-shadow:0 2px 5px rgba(0,0,0,0.25); pointer-events:auto; cursor:pointer; box-sizing:border-box;">
@@ -2150,5 +2160,6 @@ window.renderAidBases = function() {
             .addTo(aidBasesSheetLayer);
     });
 
+    if (typeof syncAidBaseControls === 'function') syncAidBaseControls();
     updateAidBaseFilterButton(shownCount);
 };
