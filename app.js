@@ -27,6 +27,7 @@ const State = {
     myLogsData: [], myLogAuthorFilter: 'ALL', myLogLevelFilter: 'ALL',
     areaMapping: {}, appMode: 'view', searchTab: 'water', isTracking: false,
     currentLocationMarker: null, pendingMode: null,
+    aidBasesData: [], aidBaseCatFilter: 'ALL', aidBaseJuriFilter: null, // ★追加：受援拠点（県全域）
     // ★追加：認証＆ポータル設定
     authCode: "", authRole: "", authExpire: "", authMemo: "",
     authRequired: false, noticeId: "", noticeText: ""
