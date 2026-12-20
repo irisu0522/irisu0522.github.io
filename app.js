@@ -1064,13 +1064,24 @@ window.activateEmergencyMode = function() {
     ensureEmMapReady();
 
     if (typeof markersGroup !== 'undefined' && map.hasLayer(markersGroup)) map.removeLayer(markersGroup);
-    // ★追加：エマージェンシーモード起動時は受援拠点レイヤー＆フィルタボタンを自動ON
-    if (typeof aidBasesGroup !== 'undefined' && !map.hasLayer(aidBasesGroup)) {
-        map.addLayer(aidBasesGroup);
-    }
-    if (typeof syncAidBaseControls === 'function') syncAidBaseControls();
-    if (typeof renderAidBases === 'function') renderAidBases();
     if (document.getElementById('search-panel')) document.getElementById('search-panel').style.display = 'none';
+
+    // ★変更：エマージェンシー起動時は「作図表示」をすべて非表示（非選択）でスタート
+    // （あとからボタンで選択したらすぐ出せるようレイヤー自体は地図に乗せたまま中身を空にする）
+    State.accessAuthorFilter = [];
+    if (typeof accessAreasGroup !== 'undefined' && !map.hasLayer(accessAreasGroup)) {
+        map.addLayer(accessAreasGroup);
+    }
+    if (typeof toggleAccessControls === 'function') toggleAccessControls(true, false);
+    if (typeof updateAccessAuthorFilter === 'function') updateAccessAuthorFilter();
+    if (typeof renderAccessAreas === 'function') renderAccessAreas();
+
+    // ★変更：エマージェンシー起動時は「受援拠点」もすべて非表示（非選択）でスタート
+    if (typeof resetAidBaseFilterToEmpty === 'function') {
+        resetAidBaseFilterToEmpty();
+    } else if (typeof aidBasesGroup !== 'undefined' && map.hasLayer(aidBasesGroup)) {
+        map.removeLayer(aidBasesGroup);
+    }
 
     document.getElementById('emergency-crosshair').style.display = 'block';
     document.getElementById('emergency-action-panel').style.display = 'block';
@@ -1104,7 +1115,6 @@ window.activateEmergencyMode = function() {
     setTimeout(() => { map.invalidateSize(); }, 100);
     loadEmergencyPins();
 };
-
 const emRecordBtn = document.getElementById('emergency-record-btn');
 if (emRecordBtn) {
     emRecordBtn.onclick = function() {
